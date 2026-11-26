@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>音楽ポスター（音で動くレイヤー）</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#ddd;overflow:hidden;
+    font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;-webkit-user-select:none;user-select:none}
+  #stage{position:fixed;inset:0}
+  canvas{position:absolute;display:block}
+  #crt{pointer-events:none}
+  #start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.5);
+    font-size:14px;letter-spacing:.1em;color:#eee;text-align:center;line-height:1.9;z-index:5}
+  #bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+    display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:linear-gradient(transparent,rgba(0,0,0,.85) 40%);z-index:4}
+  button{background:rgba(20,20,26,.85);color:#ccd;border:1px solid #3a3d4a;border-radius:4px;padding:7px 11px;font:inherit;font-size:12px}
+  button.on{background:#dde;color:#000;border-color:#dde}
+  #bpmw{font-size:12px;color:#99a;display:flex;align-items:center;gap:6px}
+  input[type=range]{width:110px;accent-color:#ccd}
+  #msg{font-size:11px;color:#889;width:100%}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="gl"></canvas><canvas id="ov"></canvas><canvas id="crt"></canvas></div>
+<div id="bar">
+  <button id="mHeart" class="on">心音で動かす</button>
+  <button id="mMic">マイクで動かす</button>
+  <button id="mute">音 ON</button>
+  <span id="bpmw">BPM <input id="bpm" type="range" min="50" max="130" value="62"><span id="bpmv">62</span></span>
+  <span id="bpmw">動き <input id="amp" type="range" min="0" max="160" value="60"><span id="ampv">0.6</span></span>
+  <button id="ui">表示切替</button>
+  <div id="msg"></div>
+</div>
+<div id="start">タップして開始<br><span style="font-size:11px;color:#aaa">音が出ます</span></div>
+<script src="layout.js"></script>
+<script src="panels.js"></script>
+<script>
+const LY=window.LAYOUT, M=LY.meta, AN=LY.an;
+const PW=M['0'].w, PH=M['0'].h;
+const $=id=>document.getElementById(id);
+const sm=(a,b,x)=>{let t=Math.min(Math.max((x-a)/(b-a),0),1);return t*t*(3-2*t)};
+const S2=(AN.L1.s2-AN.L1.s1)/(AN.L1.s1b-AN.L1.s1);   // S2の位置（画像から測った値）
+// ---------------------------------------------------------------- 画像
+const load=s=>new Promise((r,j)=>{const i=new Image();i.onload=()=>r(i);i.onerror=j;i.src=s;});
+const IMG={};
+// ---------------------------------------------------------------- 心臓（WebGL2：部位ごとに立体を変形させる）
+const gl=$('gl').getContext('webgl2',{antialias:false,alpha:false,preserveDrawingBuffer:true});
+let H3=null;   // 立体データの設定（assets/h3d.json）
+if(!gl) document.addEventListener('DOMContentLoaded',()=>{ $('msg').textContent='この端末ではWebGL2が使えないため心臓を表示できません'; });
+const VS=`#version 300 es
+precision highp float;
+in vec2 aUV;
+uniform sampler2D uD,uW,uO;
+uniform vec2 uSize,uB,uA,uRA,uLA,uHole,uHoleR,uCam;
+uniform float uPh,uAmp,uT,uZMAX,uZOFF,uDesc,uPersp;
+out vec2 vUV,vHaze; out float vAct,vLight,vDens,vFace,vSpeed;
+const float PI=3.14159265;
+// 心室の収縮（0=拡張末期, 1=収縮末期）
+float cv(float t){ t=fract(t);
+  float x=clamp(t/.4,0.,1.); float sys=.5-.5*cos(PI*x);        // ゆっくり立ち上がる
+  float rel=smoothstep(.38,.72,t);                               // ゆっくり戻る
+  float c=sys*(1.-rel);
+  c-=.05*exp(-pow((t-.9)/.045,2.));                              // 心房収縮でもう一段広がる
+  return c; }
+// 心房（正=収縮、負=充満して膨らむ）
+float ca(float t){ t=fract(t);
+  float sys=exp(-pow((t-.915)/.04,2.))+exp(-pow((t+1.-.915)/.04,2.));
+  float fill=pow(max(sin(PI*clamp((t-.03)/.5,0.,1.)),0.),1.5);
+  return sys-.55*fill; }
+// 動脈の脈（拍出で膨らみ、S2のあたりで小さく跳ね返る）
+float gp(float x){ return (1.-exp(-x/.035))*exp(-x/.22)/.63+.15*exp(-pow((x-.37)/.03,2.)); }
+vec3 disp(vec2 P,float z,vec3 W,float ven,vec2 voff,float delay,float ph){
+  vec2 ax=uA-uB; float ln=length(ax); vec2 u=ax/ln;
+  float s=dot(P-uB,u)/ln, sc=clamp(s,0.,1.);
+  vec3 rv=vec3(P-(uB+u*s*ln),z);
+  float c=cv(ph-.07*(1.-sc));                     // 心尖から心基部へ遅れて収縮
+  vec3 dV=-.085*c*rv;                              // 長軸に向かって縮む
+  dV.xy+=u*c*uDesc*pow(1.-sc,1.2);                        // 心基部が心尖側へ下がる
+  float th=c*(-.09*(1.-sc)+.14*sc);                // ねじれ（心基部と心尖で逆回り）
+  dV+=th*cross(vec3(u,0.),rv);
+  dV.z+=c*14.*sc;                                  // 心尖が前に押し出る
+  float a=ca(ph), cb=cv(ph);
+  vec2 ac=mix(uRA,uLA,smoothstep(560.,760.,P.x));
+  vec3 dA=-.08*a*vec3(P-ac,z+10.);
+  dA.xy+=u*cb*uDesc*.6;                            // 房室弁輪に引っぱられる
+  float gv=gp(fract(ph-.04-delay*.07));
+  vec3 dR=vec3(voff*.075*gv,6.*gv);                // 動脈が脈で太る（根元から先へ遅れて）
+  dR.xy+=u*cb*uDesc*.55*pow(1.-delay,2.);
+  vec3 dN=vec3(voff*.05*max(a,0.),0.);
+  dN.xy+=u*cb*uDesc*.4*(1.-delay);
+  vec3 d=W.x*dV+W.y*dA+W.z*dR+ven*dN;
+  vec2 hq=(P-uHole)/uHoleR; float cav=exp(-1.2*dot(hq,hq));
+  d.xy+=-.16*cv(ph-.02)*cav*(P-uHole);             // 空洞（心腔）が縮む
+  return d*uAmp; }
+vec3 W3; float VEN; vec2 VOFF; float DLY;
+float zAt(vec2 uv){ vec3 D=texture(uD,uv).rgb; return (D.r*255.*256.+D.g*255.)/65535.*(uZMAX+uZOFF)-uZOFF; }
+void fetchAt(vec2 uv){ vec3 D=texture(uD,uv).rgb, O=texture(uO,uv).rgb; W3=texture(uW,uv).rgb; DLY=D.b; VOFF=(O.rg-.5)*320.; float vl=length(VOFF); if(vl>90.) VOFF*=90./vl; VEN=O.b; }
+vec3 defP(vec2 uv,float zs,float ph,out vec3 dd){
+  vec2 P=uv*uSize; float z=zAt(uv); fetchAt(uv);
+  vec3 d=disp(P,z*zs,W3,VEN,VOFF,DLY,ph);
+  float cov=clamp(W3.x+W3.y+W3.z+VEN,0.,1.);
+  d.xy+=vec2(.6,2.4)*sin(uT*1.37)*cov;               // 呼吸のゆるい揺れ
+  dd=d;
+  return vec3(P+d.xy+(P-uCam)*(d.z*uPersp),z+d.z); }
+void main(){
+  vUV=aUV; vec2 P=aUV*uSize; float z=zAt(aUV);
+  vec3 d,dh,t1,t2;
+  vec3 p0=defP(aUV,1.,uPh,d);
+  defP(aUV,.4,uPh,dh);
+  vec3 dp; defP(aUV,1.,uPh-.012,dp); vSpeed=clamp(length(d.xy-dp.xy)/1.5,0.,1.);                                   // 奥の煙は動きが違う（視差）
+  vec2 e=vec2(8.)/uSize;
+  vec3 px=defP(aUV+vec2(e.x,0.),1.,uPh,t1), py=defP(aUV+vec2(0.,e.y),1.,uPh,t2);
+  vec3 r0=vec3(P,z), rx=vec3(P+vec2(8.,0.),zAt(aUV+vec2(e.x,0.))), ry=vec3(P+vec2(0.,8.),zAt(aUV+vec2(0.,e.y)));
+  vec3 nD=normalize(cross(px-p0,py-p0)); if(nD.z<0.) nD=-nD;
+  vec3 nR=normalize(cross(rx-r0,ry-r0)); if(nR.z<0.) nR=-nR;
+  vec3 Ld=normalize(vec3(-.45,-.55,.7));
+  vLight=mix(1.,(.3+.7*max(dot(nD,Ld),0.))/(.3+.7*max(dot(nR,Ld),0.)),smoothstep(.25,.6,nR.z));
+  vec2 ax_=px.xy-p0.xy, ay_=py.xy-p0.xy;
+  vDens=abs(64.)/max(abs(ax_.x*ay_.y-ax_.y*ay_.x),1.);   // 面積が縮むと密になる
+  vFace=nD.z;
+  vHaze=(P+d.xy-dh.xy)/uSize;
+  // 心尖から心基部へ表面を走る興奮の波 ＋ 血管を上っていく脈
+  fetchAt(aUV);
+  vec2 ax=uA-uB; float s=clamp(dot(P-uB,ax/length(ax))/length(ax),0.,1.);
+  float ph=uPh, sf=1.-ph/.26;
+  float band=exp(-pow((s-sf)/.12,2.))*smoothstep(0.,.04,ph)*(1.-smoothstep(.2,.32,ph));
+  float pw=fract(ph-.04)-DLY*.09-.02; float pulse=exp(-pow(pw/.03,2.));
+  vAct=(band*W3.x*.22+pulse*W3.z*.18)*uAmp;
+  gl_Position=vec4(p0.x/uSize.x*2.-1.,1.-p0.y/uSize.y*2.,-p0.z/1200.,1.);
+}`;
+const FS=`#version 300 es
+precision highp float;
+in vec2 vUV,vHaze; in float vAct,vLight,vDens,vFace,vSpeed;
+uniform sampler2D uC,uH; uniform float uLight,uT; uniform vec2 uSize;
+float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+out vec4 o;
+void main(){
+  vec3 img=texture(uC,vUV).rgb, hz0=texture(uH,vUV).rgb, hz=texture(uH,vHaze).rgb;
+  vec3 col=max(hz+(img-hz0),0.);                   // 手前の粒と奥の煙を別々に動かして合成
+  float lum=dot(col,vec3(.2126,.7152,.0722));
+  col*=mix(1.,clamp(vLight,.6,1.5),uLight)*(vDens>1.?pow(min(vDens,1.8),.55):mix(1.,vDens,.3));
+  col*=1.+vAct*pow(max(vFace,0.),1.5)*smoothstep(.03,.25,lum)*(1.-.8*smoothstep(.42,.85,lum));
+  // エコーのスペックルは組織が動くとちらつく
+  float gr=hash(floor(vUV*uSize*.5)+floor(uT*12.))-.5;
+  col*=1.+gr*(.02+.06*vSpeed)*smoothstep(.06,.4,lum);
+  o=vec4(col,1.);
+}`;
+function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o;}
+let pr=null, U={}, NIDX=0;
+function initHeart(){
+  pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+  gl.useProgram(pr);
+  // 画像全体を覆う細かいメッシュ
+  const NX=256, NY=362, uv=new Float32Array(NX*NY*2);
+  for(let j=0;j<NY;j++) for(let i=0;i<NX;i++){ const k=(j*NX+i)*2; uv[k]=i/(NX-1); uv[k+1]=j/(NY-1); }
+  const idx=new Uint32Array((NX-1)*(NY-1)*6); let n=0;
+  for(let j=0;j<NY-1;j++) for(let i=0;i<NX-1;i++){ const a=j*NX+i,b=a+1,c=a+NX,d=c+1; idx.set([a,c,b,b,c,d],n); n+=6; }
+  NIDX=n;
+  const vao=gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vb=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vb); gl.bufferData(gl.ARRAY_BUFFER,uv,gl.STATIC_DRAW);
+  const loc=gl.getAttribLocation(pr,'aUV'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  const ib=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
+  ['uD','uW','uO','uC','uH','uSize','uB','uA','uRA','uLA','uHole','uHoleR','uCam','uPh','uAmp','uT','uZMAX','uZOFF','uDesc','uPersp','uLight'].forEach(k=>U[k]=gl.getUniformLocation(pr,k));
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.clearColor(15/255,15/255,15/255,1);
+}
+function tex(img,unit){const t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB8,gl.RGB,gl.UNSIGNED_BYTE,img);
+  [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER].forEach(k=>gl.texParameteri(gl.TEXTURE_2D,k,gl.LINEAR));
+  [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T].forEach(k=>gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE));}
+const HEART={amp:.6,light:1};
+function drawHeart(ph,t){
+  const W=$('gl').width,H=$('gl').height; gl.viewport(0,0,W,H); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.uniform2f(U.uSize,PW,PH); gl.uniform2f(U.uB,...H3.V.base); gl.uniform2f(U.uA,...H3.V.apex);
+  gl.uniform2f(U.uRA,...H3.atria[0].c); gl.uniform2f(U.uLA,...H3.atria[1].c);
+  gl.uniform2f(U.uHole,...H3.hole.c); gl.uniform2f(U.uHoleR,H3.hole.a,H3.hole.b); gl.uniform2f(U.uCam,PW/2,PH*.45);
+  gl.uniform1f(U.uPh,ph); gl.uniform1f(U.uAmp,HEART.amp); gl.uniform1f(U.uT,t);
+  gl.uniform1f(U.uZMAX,H3.ZMAX); gl.uniform1f(U.uZOFF,H3.ZOFF); gl.uniform1f(U.uDesc,32); gl.uniform1f(U.uPersp,1/2600);
+  gl.uniform1f(U.uLight,HEART.light);
+  gl.drawElements(gl.TRIANGLES,NIDX,gl.UNSIGNED_INT,0);
+}
+// ---------------------------------------------------------------- 状態
+const st={mode:'heart',sound:true,bpm:62,phase:0,beatN:0,last:0,ui:true,env:0,micLevel:0,ready:false};
+$('bpm').oninput=e=>{st.bpm=+e.target.value;$('bpmv').textContent=st.bpm;};
+$('amp').oninput=e=>{HEART.amp=e.target.value/100;$('ampv').textContent=HEART.amp.toFixed(1);};
+$('ui').onclick=()=>{st.ui=!st.ui;$('bar').style.opacity=st.ui?1:0;};
+// ---------------------------------------------------------------- 音（心音を合成して鳴らし、同じ音を解析）
+let micTD=null, ac=null,master=null,out=null,an=null,fbuf=null,noiseBuf=null,micSrc=null,micAn=null,micBuf=null;
+function initAudio(){ if(ac)return; const AC=window.AudioContext||window.webkitAudioContext; ac=new AC();
+  const comp=ac.createDynamicsCompressor(); comp.threshold.value=-18; comp.ratio.value=4;
+  master=ac.createGain(); out=ac.createGain(); an=ac.createAnalyser(); an.fftSize=1024; an.smoothingTimeConstant=0.55;
+  master.connect(comp); comp.connect(an); comp.connect(out); out.connect(ac.destination);
+  fbuf=new Uint8Array(an.frequencyBinCount);
+  noiseBuf=ac.createBuffer(1,ac.sampleRate*.2,ac.sampleRate); const d=noiseBuf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1; }
+function thump(t,f,dur,g){
+  const o=ac.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(f*1.7,t); o.frequency.exponentialRampToValueAtTime(f,t+.045);
+  const gg=ac.createGain(); gg.gain.setValueAtTime(.0001,t); gg.gain.exponentialRampToValueAtTime(g,t+.008); gg.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  o.connect(gg).connect(master); o.start(t); o.stop(t+dur+.05);
+  const o2=ac.createOscillator(); o2.type='triangle'; o2.frequency.setValueAtTime(f*3.2,t); o2.frequency.exponentialRampToValueAtTime(f*2.6,t+.05);
+  const g2=ac.createGain(); g2.gain.setValueAtTime(.0001,t); g2.gain.exponentialRampToValueAtTime(g*.45,t+.006); g2.gain.exponentialRampToValueAtTime(.0001,t+dur*.6);
+  o2.connect(g2).connect(master); o2.start(t); o2.stop(t+dur+.05);
+  const n=ac.createBufferSource(); n.buffer=noiseBuf; const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=420;
+  const g3=ac.createGain(); g3.gain.setValueAtTime(g*.5,t); g3.gain.exponentialRampToValueAtTime(.0001,t+.05);
+  n.connect(lp).connect(g3).connect(master); n.start(t); n.stop(t+.08); }
+let next=null;
+function schedule(now,period){ if(!ac||st.mode!=='heart') return; const zero=now-st.phase*period; if(next===null) next=1;
+  while(true){ const tb=zero+next*period; if(tb>now+.25) break; const at=ac.currentTime+(tb-now);
+    if(at>ac.currentTime){ thump(at,52,.22,.9); thump(at+period*S2,68,.16,.7); } next++; } }
+$('mute').onclick=()=>{ st.sound=!st.sound; $('mute').classList.toggle('on',st.sound); $('mute').textContent=st.sound?'音 ON':'音 OFF'; };
+$('mute').classList.add('on');
+function setMode(m){ st.mode=m; $('mHeart').classList.toggle('on',m==='heart'); $('mMic').classList.toggle('on',m==='mic'); next=null; }
+$('mHeart').onclick=()=>{ setMode('heart'); $('msg').textContent=''; };
+$('mMic').onclick=async()=>{
+  initAudio(); ac.resume&&ac.resume();
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    micSrc=ac.createMediaStreamSource(s); micAn=ac.createAnalyser(); micAn.fftSize=2048; micTD=new Float32Array(2048); micAn.smoothingTimeConstant=0.3;
+    micSrc.connect(micAn); micBuf=new Uint8Array(micAn.frequencyBinCount); setMode('mic');
+    $('msg').textContent='マイクの音（低い音のアタック）で鼓動が始まります';
+  }catch(e){ $('msg').textContent='このページではマイクが使えません（自分のサイトに置くと使えます）'; }
+};
+$('start').onclick=()=>{ $('start').style.display='none'; initAudio(); ac.resume&&ac.resume(); };
+// マイク：低域のエネルギーが急に上がったら「拍」とみなす
+let micAvg=0, lastOnset=0, ioi=[];
+function micStep(t){
+  micAn.getByteFrequencyData(micBuf); micAn.getFloatTimeDomainData(micTD); Panels.feedMic(micTD,ac.sampleRate,Math.max(.001,t-(st.lastMic||t)),t); st.lastMic=t; let lo=0; for(let i=1;i<10;i++) lo+=micBuf[i]; lo/=9*255;
+  let all=0; for(let i=1;i<200;i++) all+=micBuf[i]; all/=199*255; st.micLevel=all;
+  micAvg=micAvg*0.95+lo*0.05;
+  if(lo>micAvg*1.35+0.04 && t-lastOnset>0.28){
+    if(lastOnset>0){ const d=t-lastOnset; if(d<1.6){ ioi.push(d); if(ioi.length>6) ioi.shift(); const bpm=60/(ioi.reduce((a,b)=>a+b)/ioi.length); st.bpm=Math.round(bpm); $('bpm').value=st.bpm; $('bpmv').textContent=st.bpm; } }
+    lastOnset=t; st.phase=0; st.beatN++; if(st.beats) st.beats.push({t,p:60/st.bpm});
+  }
+}
+// ---------------------------------------------------------------- 重ねるレイヤー（2D）
+const ov=$('ov'), ctx=ov.getContext('2d');
+const off=document.createElement('canvas'), oc=off.getContext('2d');
+let sc=1, ox=0, oy=0;
+function resize(){ const dpr=Math.min(devicePixelRatio||1,2); const W=innerWidth,H=innerHeight;
+  const s=Math.min(W/PW,H/PH); const w=PW*s,h=PH*s; ox=(W-w)/2; oy=(H-h)/2;
+  for(const c of [$('gl'),ov,$('crt')]){ c.style.left=ox+'px'; c.style.top=oy+'px'; c.style.width=w+'px'; c.style.height=h+'px'; }
+  $('gl').width=Math.round(w*dpr); $('gl').height=Math.round(h*dpr);
+  ov.width=Math.round(w*dpr); ov.height=Math.round(h*dpr); sc=ov.width/PW;
+  $('crt').width=ov.width; $('crt').height=ov.height; crtInit(dpr); }
+// ---------------------------------------------------------------- ブラウン管っぽいノイズ（画面全体）
+const CRT={};
+function crtInit(dpr){ const W=$('crt').width,H=$('crt').height; CRT.ctx=$('crt').getContext('2d');
+  // 走査線
+  const pitch=Math.max(2,Math.round(1.5*dpr)), sp=document.createElement('canvas'); sp.width=1; sp.height=pitch;
+  const sx=sp.getContext('2d'); sx.fillStyle='rgba(0,0,0,.16)'; sx.fillRect(0,pitch-Math.max(1,Math.round(pitch*.45)),1,Math.max(1,Math.round(pitch*.45)));
+  CRT.scan=CRT.ctx.createPattern(sp,'repeat');
+  // ざらつき（白と黒の粒、数枚を切り替える）
+  CRT.noise=[0,1,2,3].map(()=>{ const c=document.createElement('canvas'); c.width=c.height=128; const x=c.getContext('2d'), id=x.createImageData(128,128);
+    for(let i=0;i<id.data.length;i+=4){ const r=Math.random(); if(r<.5){ id.data[i+3]=Math.random()*38; } else { id.data[i]=id.data[i+1]=id.data[i+2]=255; id.data[i+3]=Math.random()*22; } }
+    x.putImageData(id,0,0); return CRT.ctx.createPattern(c,'repeat'); });
+  CRT.grain=Math.max(1,Math.round(dpr*1.1));
+  // 周辺減光
+  const v=document.createElement('canvas'); v.width=W; v.height=H; const vx=v.getContext('2d');
+  const g=vx.createRadialGradient(W/2,H*.48,Math.min(W,H)*.35,W/2,H*.48,Math.hypot(W,H)*.6);
+  g.addColorStop(0,'rgba(0,0,0,0)'); g.addColorStop(1,'rgba(0,0,0,.3)'); vx.fillStyle=g; vx.fillRect(0,0,W,H); CRT.vig=v; }
+function drawCRT(t){ const c=CRT.ctx; if(!c) return; const W=$('crt').width,H=$('crt').height;
+  c.setTransform(1,0,0,1,0,0); c.globalCompositeOperation='source-over'; c.globalAlpha=1; c.clearRect(0,0,W,H);
+  c.drawImage(CRT.vig,0,0);
+  // ゆっくり流れる明るい帯（走査のむら）
+  const by=((t*.17)%1.25-.12)*H, bh=H*.09, g=c.createLinearGradient(0,by-bh,0,by+bh);
+  g.addColorStop(0,'rgba(200,215,255,0)'); g.addColorStop(.5,'rgba(200,215,255,.035)'); g.addColorStop(1,'rgba(200,215,255,0)');
+  c.fillStyle=g; c.fillRect(0,by-bh,W,bh*2);
+  // 走査線（ほんの少し揺れる）
+  c.save(); c.translate(0,(Math.random()<.04?1:0)); c.fillStyle=CRT.scan; c.fillRect(0,-2,W,H+4); c.restore();
+  // 粒子ノイズ
+  c.save(); const k=CRT.grain; c.scale(k,k); c.translate(-(Math.random()*128|0),-(Math.random()*128|0));
+  c.fillStyle=CRT.noise[(Math.random()*4)|0]; c.globalAlpha=.75+Math.random()*.25; c.fillRect(0,0,W/k+128,H/k+128); c.restore();
+  // わずかなちらつき
+  c.globalAlpha=1; c.fillStyle=`rgba(0,0,0,${(Math.random()*.035).toFixed(3)})`; c.fillRect(0,0,W,H); }
+addEventListener('resize',resize); resize();
+function blend(m){ return m==='soft_light'?'soft-light':'source-over'; }
+function drawLayer(i,alpha){ const m=M[i]; ctx.globalAlpha=m.op*alpha; ctx.globalCompositeOperation=blend(m.blend);
+  ctx.drawImage(IMG[i],m.x*sc,m.y*sc,m.w*sc,m.h*sc); }
+// ---------------------------------------------------------------- 拍の形
+function beatEnv(ph){ const k=(x,at,w)=>{const d=x-at; return d<0?Math.exp(-Math.pow(d/.012,2)):Math.exp(-d/w);};
+  return (ph<S2-0.02?k(ph,0,.09):0)+(ph>=S2-0.02?.6*k(ph,S2,.07):0)+(ph>.985?Math.exp(-Math.pow((ph-1)/.012,2)):0); }
+const lv6=new Array(AN.L6.cols.length).fill(.3), lv7=new Array(AN.L7.cols.length).fill(.3);
+function frame(t){
+  const gap=st.last?t-st.last:0; const dt=st.last?Math.min(gap,.1):0; st.last=t;
+  const period=60/st.bpm;
+  if(gap>.5) st.beats=null;           // タブが止まっていたら拍の記録を作り直す
+  if(!st.beats){ st.beats=[]; for(let k=6;k>=0;k--) st.beats.push({t:t-st.phase*period-k*period,p:period}); }
+  if(st.mode==='heart'){ const np=st.phase+dt/period; if(np>=1){ st.beatN++; st.beats.push({t:t-(np-1)*period,p:period}); } st.phase=np%1; }
+  else { if(micAn) micStep(t); st.phase=Math.min(st.phase+dt/period,0.999); }
+  if(window.FREEZE!=null){ st.phase=window.FREEZE; }
+  const ph=st.phase, env=beatEnv(ph);
+  if(out) out.gain.setTargetAtTime(st.sound&&st.mode==='heart'?1:0,ac.currentTime,.05);
+  // スペクトル（今鳴っている音から）
+  let spec=null;
+  if(st.mode==='heart'&&an){ an.getByteFrequencyData(fbuf); spec=fbuf; } else if(st.mode==='mic'&&micAn){ spec=micBuf; }
+  // ---- 心臓
+  if(st.ready&&gl&&!window.NOHEART) drawHeart(ph,t);
+  // ---- 重ね
+  ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,ov.width,ov.height);
+  if(!st.ready) return;
+  // 枠：拍のときだけ輪郭が見える
+  drawLayer(5,.12+.55*env);
+  // パラメーター部分（実測の波形をディザの点で描く）
+  if(st.beats.length>10) st.beats.splice(0,st.beats.length-10);
+  const lastB=st.beats[st.beats.length-1];
+  Panels.draw(ctx,sc,{t,ph,period,env,beatN:st.beatN,spec,beats:st.beats,next:st.mode==='heart'?{t:lastB.t+period,p:period}:null,mode:st.mode,S2});
+  ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
+  drawCRT(t);
+  schedule(t,period);
+}
+window.__frame=frame;
+Promise.all([fetch('assets/h3d.json').then(r=>r.json()),load('assets/L0.jpg'),load('assets/L0_haze.jpg'),load('assets/H1.png'),load('assets/H2.png'),load('assets/H3.png'),load('assets/L5.png'),fetch('assets/tmpl.json').then(r=>r.json()),load('assets/L6.png'),load('assets/L7.png'),load('assets/smoke.png')]).then(arr=>{
+  H3=arr[0]; if(!gl) throw new Error('WebGL2が使えません'); initHeart();
+  tex(arr[1],0); tex(arr[2],1); tex(arr[3],2); tex(arr[4],3); tex(arr[5],4);
+  gl.uniform1i(U.uC,0); gl.uniform1i(U.uH,1); gl.uniform1i(U.uD,2); gl.uniform1i(U.uW,3); gl.uniform1i(U.uO,4);
+  IMG[5]=arr[6]; Panels.init(arr[7],{6:arr[8],7:arr[9],smoke:arr[10]}); st.ready=true;
+}).catch(e=>{ $('msg').textContent='読み込みエラー: '+e.message; console.error(e); });
+(function loop(ms){ frame(ms/1000); requestAnimationFrame(loop); })(performance.now());
+</script>
+</body>
+</html>

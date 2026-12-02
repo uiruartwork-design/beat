@@ -188,10 +188,10 @@ window.Panels={
     const LL=window.LAYOUT;
     if(imgs.smoke){ const c=document.createElement('canvas'); c.width=c.height=256; const x=c.getContext('2d'); x.drawImage(imgs.smoke,0,0);
       const d=x.getImageData(0,0,256,256).data; SMOKE=new Float32Array(65536); for(let i=0;i<65536;i++) SMOKE[i]=d[i*4]/255*2; }
-    P.abp=Sweep(Object.assign(Surface(0,262,460,268,2),{glow:5,core:1,hw:1}),{sec:3.8,base:.86,amp:.76,floor:.3,decay:1.6,halo:.6,fill:.75,fillTo:.98,smoke:.55});
-    P.ecg=Sweep(Object.assign(Surface(796,858,480,345,2),{glow:6,core:1,hw:2}),{sec:1.55,base:.755,amp:.625,floor:.3,decay:.9,halo:.6,smoke:.45});
+    P.abp=Sweep(Object.assign(Surface(0,190,385,250,2),{glow:5,core:1,hw:1}),{sec:2.6,base:.88,amp:.80,floor:.3,decay:1.6,halo:.6,fill:.75,fillTo:.96,smoke:.55});
+    P.ecg=Sweep(Object.assign(Surface(900,900,376,290,2),{glow:6,core:1,hw:2}),{sec:1.25,base:.755,amp:.634,floor:.3,decay:.9,halo:.6,smoke:.45});
     P.pcg=Sweep(Surface(0,1108,474,340,DOT),{sec:.46,base:.51,amp:.4,floor:0,decay:.32,halo:.45,minmax:true});
-    P.trk={S:Surface(822,4,454,682,2.72)};
+    P.trk={S:Surface(915,0,361,580,2.315,2.283)};
     const L=window.LAYOUT;
     P.met=TexPanel(imgs[6],L.meta['6'],L.an.L6,2);
     P.spc=TexPanel(imgs[7],L.meta['7'],L.an.L7,2,1.5,{px:16,py:9,ox:5,oy:5});
@@ -210,12 +210,12 @@ window.Panels={
     { const o=P.abp, h=sweepUpdate(o,t,x=>abpAt(B,x)); traceDraw(o,t,h,{gap:Math.round(o.S.nx*.05),taper:Math.round(o.S.nx*.07)}); gl(o.S,.4); present(o.S,ctx,sc,{alpha:.62,solid:.05,gain:1.1,bloom:.22,noise:.2}); }
     { const o=P.ecg, h=sweepUpdate(o,t,x=>ecgAt(B,x)); traceDraw(o,t,h,{gap:Math.round(o.S.nx*.06),taper:Math.round(o.S.nx*.08)}); gl(o.S,.4); present(o.S,ctx,sc,{alpha:.72,solid:.05,gain:1.1,bloom:.22,noise:.2}); }
     // --- 左下：心音（拍でトリガーするオシロ）。マイクのときは実際の音
-    { const o=P.pcg; o.cfg.sec=F.S2*F.period/.713; const pre=.141*o.cfg.sec; let trig=-1e9;
+    { const o=P.pcg; o.cfg.sec=F.S2*F.period/.483; const pre=.087*o.cfg.sec; let trig=-1e9;
       for(const b of B){ if(b.t-pre<=t) trig=b.t-pre; }
       if(trig>-1e8){ const fn=F.mode==='mic'&&MIC.on? (x=>micAt(x)*.9) : (x=>pcgAt(B,x,F.S2)+NOISE[(Math.floor(x*1000))&65535]*.035);
         const h=scopeUpdate(o,t,trig,fn); traceDraw(o,t,h,{scope:true,spot:0,taper:Math.round(o.S.nx*.12),endFade:true}); gl(o.S,.6); present(o.S,ctx,sc,{alpha:.72,solid:.14,bloom:.2}); } }
     // --- 右上：トラッカー（再生行を真ん中に固定し、1行ずつ送る）
-    { const S=P.trk.S; S.buf.fill(0); const pitch=9, CR=13, rp=F.beatN*4+Math.floor(F.ph*4), fr=(F.ph*4)%1, top=2;
+    { const S=P.trk.S; S.buf.fill(0); const pitch=9, CR=13, rp=F.beatN*4+Math.floor(F.ph*4)+CR, fr=(F.ph*4)%1, top=0;   // 最初は印刷と同じ00〜1Bの並び
       for(let i=-CR;i<=27-CR;i++){ const pr=rp+i; if(pr<0) continue; const y=top+(CR+i)*pitch, r=pr%4, s=rowText(pr);
         let base=i===0?1.15:((i<0?.42:.5)*(1-Math.min(.55,Math.abs(i)/22)));
         text(S,3,y,s,base,(ci,ch)=>{ let v=base; if(ci<2) v=base+(r===0?.22:0)-(i===0?0:.06);

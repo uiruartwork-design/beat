@@ -10,13 +10,13 @@
     font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;-webkit-user-select:none;user-select:none}
   #ar{position:fixed;inset:0}
   #crt{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
-  #guide{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;pointer-events:none;
-    width:min(72vw,calc(72vh*1276/1801));aspect-ratio:1276/1801;transition:opacity .5s}
-  #guide i{position:absolute;width:22px;height:22px;border:0 solid rgba(225,230,255,.75)}
-  #guide i:nth-child(1){left:0;top:0;border-left-width:1px;border-top-width:1px}
-  #guide i:nth-child(2){right:0;top:0;border-right-width:1px;border-top-width:1px}
-  #guide i:nth-child(3){left:0;bottom:0;border-left-width:1px;border-bottom-width:1px}
-  #guide i:nth-child(4){right:0;bottom:0;border-right-width:1px;border-bottom-width:1px}
+  :root{--hr:150px;--hf:20px}
+  #dim{position:fixed;inset:0;z-index:2;pointer-events:none;
+    background:radial-gradient(circle at 50% 50%,rgba(0,0,0,0) calc(var(--hr) - var(--hf)),rgba(0,0,0,.76) var(--hr))}
+  #ar canvas{-webkit-mask-image:radial-gradient(circle at 50% 50%,#000 calc(var(--hr) - var(--hf)),transparent var(--hr));
+    mask-image:radial-gradient(circle at 50% 50%,#000 calc(var(--hr) - var(--hf)),transparent var(--hr))}
+  #ring{position:fixed;left:50%;top:50%;width:calc(var(--hr)*2 - var(--hf));height:calc(var(--hr)*2 - var(--hf));transform:translate(-50%,-50%);
+    border:1px solid rgba(225,230,255,.45);border-radius:50%;z-index:4;pointer-events:none;transition:opacity .5s}
   #hint{position:fixed;left:0;right:0;bottom:calc(34px + env(safe-area-inset-bottom));text-align:center;z-index:4;
     font-size:12px;letter-spacing:.08em;color:#ccd;transition:opacity .5s;text-shadow:0 0 6px #000}
   #mute{position:fixed;right:12px;top:calc(12px + env(safe-area-inset-top));z-index:5;display:none}
@@ -34,8 +34,9 @@
 <body>
 <div id="ar"></div>
 <canvas id="crt"></canvas>
-<div id="guide" style="opacity:0"><i></i><i></i><i></i><i></i></div>
-<div id="hint" style="opacity:0">ポスター全体が画面に入るように向けてください</div>
+<div id="dim"></div>
+<div id="ring" style="opacity:0"></div>
+<div id="hint" style="opacity:0">ポスター全体が画面に入るように向けてください<br>円の中で心臓が動きだします</div>
 <button id="mute">音 ON</button>
 <div id="dbg" style="position:fixed;left:8px;top:calc(12px + env(safe-area-inset-top));z-index:6;font-size:10px;color:#9f9;text-shadow:0 0 3px #000"></div>
 <div id="intro">
@@ -100,8 +101,7 @@ function drawPanels(t,ph,period,env,spec){
   pctx.setTransform(1,0,0,1,0,0); pctx.globalAlpha=1; pctx.globalCompositeOperation='source-over'; pctx.clearRect(0,0,PCV.width,PCV.height);
   const m=M['5']; pctx.globalAlpha=m.op*(.12+.55*env); pctx.drawImage(IMG[5],m.x*psc,m.y*psc,m.w*psc,m.h*psc);
   const lastB=st.beats[st.beats.length-1];
-  Panels.draw(pctx,psc,{t,ph,period,env,beatN:st.beatN,spec,beats:st.beats,next:{t:lastB.t+period,p:period},mode:'heart',S2});
-  const q=M.qr; pctx.globalAlpha=1; pctx.globalCompositeOperation='source-over'; pctx.drawImage(IMG.qr,q.x*psc,q.y*psc,q.w*psc,q.h*psc); }
+  Panels.draw(pctx,psc,{t,ph,period,env,beatN:st.beatN,spec,beats:st.beats,next:{t:lastB.t+period,p:period},mode:'heart',S2}); }
 
 // ---------------------------------------------------------------- 心臓（立体メッシュとしてポスターから浮かせる）
 let heartMat=null, panelMat=null, panelTex=null, H3=null;
@@ -127,6 +127,8 @@ async function rawTex(src){ const t=await new THREE.TextureLoader().loadAsync(sr
 
 // ---------------------------------------------------------------- ブラウン管っぽいノイズ（画面全体）
 const CRT={};
+function holeSize(){ const r=Math.min(innerWidth,innerHeight)*+(QS.get('hole')||.38); document.documentElement.style.setProperty('--hr',r.toFixed(1)+'px'); document.documentElement.style.setProperty('--hf',(r*.14).toFixed(1)+'px'); }
+addEventListener('resize',holeSize); holeSize();
 function crtInit(){ const dpr=Math.min(devicePixelRatio||1,2), c=$('crt'); c.width=Math.round(innerWidth*dpr); c.height=Math.round(innerHeight*dpr);
   const W=c.width,H=c.height; CRT.ctx=c.getContext('2d');
   const pitch=Math.max(2,Math.round(1.5*dpr)), sp=document.createElement('canvas'); sp.width=1; sp.height=pitch;
@@ -176,7 +178,7 @@ function frame(t){
   let spec=null; if(an){ an.getByteFrequencyData(fbuf); spec=fbuf; }
   if(panelMat&&st.vis>.01){ drawPanels(t,ph,period,env,spec); panelTex.needsUpdate=true; panelMat.opacity=st.vis; }
   schedule(t,period);
-  $('guide').style.opacity=st.found?0:1; $('hint').style.opacity=st.found?0:1;
+  $('ring').style.opacity=st.found?0:1; $('hint').style.opacity=st.found?0:1;
   drawCRT(t);
   if(DBG) $('dbg').textContent=`found ${st.found?1:0}  大きさ ${st.cov.toFixed(2)}  近さ ${st.near.toFixed(2)}  距離 ${st.dist.toFixed(2)}`;
 }
@@ -186,11 +188,11 @@ async function start(){
   $('go').disabled=true; $('go').textContent='準備中…';
   initAudio(); try{ await ac.resume(); }catch(e){}
   try{
-    const [h3,tmpl,tC,tH,t1,t2,t3,i5,i6,i7,ism,iqr]=await Promise.all([
+    const [h3,tmpl,tC,tH,t1,t2,t3,i5,i6,i7,ism]=await Promise.all([
       fetch('assets/h3d.json').then(r=>r.json()), fetch('assets/tmpl.json').then(r=>r.json()),
       rawTex('assets/L0.jpg'),rawTex('assets/L0_haze.jpg'),rawTex('assets/H1.png'),rawTex('assets/H2.png'),rawTex('assets/H3.png'),
-      load('assets/L5.png'),load('assets/L6.png'),load('assets/L7.png'),load('assets/smoke.png'),load('assets/qr.png')]);
-    H3=h3; IMG[5]=i5; IMG.qr=iqr; Panels.init(tmpl,{6:i6,7:i7,smoke:ism});
+      load('assets/L5.png'),load('assets/L6.png'),load('assets/L7.png'),load('assets/smoke.png')]);
+    H3=h3; IMG[5]=i5; Panels.init(tmpl,{6:i6,7:i7,smoke:ism});
     mindar=new MindARThree({container:$('ar'),imageTargetSrc:'assets/target.mind',maxTrack:1,
       uiLoading:'no',uiScanning:'no',uiError:'no',filterMinCF:+(QS.get('cf')||.0002),filterBeta:+(QS.get('beta')||100),warmupTolerance:5,missTolerance:8});
     ({renderer,scene,camera}=mindar); renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));

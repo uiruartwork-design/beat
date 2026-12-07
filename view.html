@@ -9,7 +9,10 @@
   html,body{margin:0;height:100%;background:#000;color:#ddd;overflow:hidden;
     font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;-webkit-user-select:none;user-select:none}
   #stage{position:fixed;inset:0}
-  canvas{position:absolute;display:block}
+  canvas,#still{position:absolute;display:block}
+  #still{filter:brightness(.28)}
+  #gl.hole,#ov.hole{-webkit-mask-image:radial-gradient(circle at var(--hx) var(--hy),#000 calc(var(--hr) - var(--hf)),transparent var(--hr));
+    mask-image:radial-gradient(circle at var(--hx) var(--hy),#000 calc(var(--hr) - var(--hf)),transparent var(--hr))}
   #crt{pointer-events:none}
   #start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.5);
     font-size:14px;letter-spacing:.1em;color:#eee;text-align:center;line-height:1.9;z-index:5}
@@ -23,13 +26,14 @@
 </style>
 </head>
 <body>
-<div id="stage"><canvas id="gl"></canvas><canvas id="ov"></canvas><canvas id="crt"></canvas></div>
+<div id="stage"><img id="still" src="assets/print.jpg" alt=""><canvas id="gl" class="hole"></canvas><canvas id="ov" class="hole"></canvas><canvas id="crt"></canvas></div>
 <div id="bar">
   <button id="mHeart" class="on">心音で動かす</button>
   <button id="mMic">マイクで動かす</button>
   <button id="mute">音 ON</button>
   <span id="bpmw">BPM <input id="bpm" type="range" min="50" max="130" value="62"><span id="bpmv">62</span></span>
   <span id="bpmw">動き <input id="amp" type="range" min="0" max="160" value="60"><span id="ampv">0.6</span></span>
+  <button id="holeB" class="on">覗き穴</button>
   <button id="ui">表示切替</button>
   <div id="msg"></div>
 </div>
@@ -141,11 +145,24 @@ function micStep(t){
 }
 // ---------------------------------------------------------------- 重ねるレイヤー（2D）
 const ov=$('ov'), ctx=ov.getContext('2d');
+// 覗き穴：指やマウスのまわりだけ動く映像が見え、外は印刷のポスターが暗く見える
+const HOLE={on:true,x:null,y:null,tx:null,ty:null,w:1,h:1,ox:0,oy:0};
+function holeTo(cx,cy){ HOLE.tx=Math.min(Math.max(cx-HOLE.ox,0),HOLE.w); HOLE.ty=Math.min(Math.max(cy-HOLE.oy,0),HOLE.h); }
+addEventListener('pointermove',e=>holeTo(e.clientX,e.clientY));
+addEventListener('pointerdown',e=>{ if(!e.target.closest('#bar')) holeTo(e.clientX,e.clientY); });
+$('holeB').onclick=()=>{ HOLE.on=!HOLE.on; $('holeB').classList.toggle('on',HOLE.on); for(const c of [$('gl'),ov]) c.classList.toggle('hole',HOLE.on); };
+function holeStep(dt){ if(HOLE.tx===null){ HOLE.tx=AN.heart.cx*HOLE.w; HOLE.ty=AN.heart.cy*HOLE.h; }
+  if(HOLE.x===null){ HOLE.x=HOLE.tx; HOLE.y=HOLE.ty; }
+  const k=Math.min(1,dt*7); HOLE.x+=(HOLE.tx-HOLE.x)*k; HOLE.y+=(HOLE.ty-HOLE.y)*k;
+  const r=HOLE.w*.34, S=$('stage').style;
+  S.setProperty('--hx',HOLE.x.toFixed(1)+'px'); S.setProperty('--hy',HOLE.y.toFixed(1)+'px');
+  S.setProperty('--hr',r.toFixed(1)+'px'); S.setProperty('--hf',(r*.14).toFixed(1)+'px'); }
 const off=document.createElement('canvas'), oc=off.getContext('2d');
 let sc=1, ox=0, oy=0;
 function resize(){ const dpr=Math.min(devicePixelRatio||1,2); const W=innerWidth,H=innerHeight;
   const s=Math.min(W/PW,H/PH); const w=PW*s,h=PH*s; ox=(W-w)/2; oy=(H-h)/2;
-  for(const c of [$('gl'),ov,$('crt')]){ c.style.left=ox+'px'; c.style.top=oy+'px'; c.style.width=w+'px'; c.style.height=h+'px'; }
+  HOLE.w=w; HOLE.h=h; HOLE.ox=ox; HOLE.oy=oy;
+  for(const c of [$('still'),$('gl'),ov,$('crt')]){ c.style.left=ox+'px'; c.style.top=oy+'px'; c.style.width=w+'px'; c.style.height=h+'px'; }
   $('gl').width=Math.round(w*dpr); $('gl').height=Math.round(h*dpr);
   ov.width=Math.round(w*dpr); ov.height=Math.round(h*dpr); sc=ov.width/PW;
   $('crt').width=ov.width; $('crt').height=ov.height; crtInit(dpr); }
@@ -196,6 +213,7 @@ function frame(t){
   else { if(micAn) micStep(t); st.phase=Math.min(st.phase+dt/period,0.999); }
   if(window.FREEZE!=null){ st.phase=window.FREEZE; }
   const ph=st.phase, env=beatEnv(ph);
+  holeStep(dt);
   if(out) out.gain.setTargetAtTime(st.sound&&st.mode==='heart'?1:0,ac.currentTime,.05);
   // スペクトル（今鳴っている音から）
   let spec=null;
@@ -211,17 +229,16 @@ function frame(t){
   if(st.beats.length>10) st.beats.splice(0,st.beats.length-10);
   const lastB=st.beats[st.beats.length-1];
   Panels.draw(ctx,sc,{t,ph,period,env,beatN:st.beatN,spec,beats:st.beats,next:st.mode==='heart'?{t:lastB.t+period,p:period}:null,mode:st.mode,S2});
-  if(IMG.qr){ const q=M.qr; ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over'; ctx.drawImage(IMG.qr,q.x*sc,q.y*sc,q.w*sc,q.h*sc); }
   ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
   drawCRT(t);
   schedule(t,period);
 }
 window.__frame=frame;
-Promise.all([fetch('assets/h3d.json').then(r=>r.json()),load('assets/L0.jpg'),load('assets/L0_haze.jpg'),load('assets/H1.png'),load('assets/H2.png'),load('assets/H3.png'),load('assets/L5.png'),fetch('assets/tmpl.json').then(r=>r.json()),load('assets/L6.png'),load('assets/L7.png'),load('assets/smoke.png'),load('assets/qr.png')]).then(arr=>{
+Promise.all([fetch('assets/h3d.json').then(r=>r.json()),load('assets/L0.jpg'),load('assets/L0_haze.jpg'),load('assets/H1.png'),load('assets/H2.png'),load('assets/H3.png'),load('assets/L5.png'),fetch('assets/tmpl.json').then(r=>r.json()),load('assets/L6.png'),load('assets/L7.png'),load('assets/smoke.png')]).then(arr=>{
   H3=arr[0]; if(!gl) throw new Error('WebGL2が使えません'); initHeart();
   tex(arr[1],0); tex(arr[2],1); tex(arr[3],2); tex(arr[4],3); tex(arr[5],4);
   gl.uniform1i(U.uC,0); gl.uniform1i(U.uH,1); gl.uniform1i(U.uD,2); gl.uniform1i(U.uW,3); gl.uniform1i(U.uO,4);
-  IMG[5]=arr[6]; IMG.qr=arr[11]; Panels.init(arr[7],{6:arr[8],7:arr[9],smoke:arr[10]}); st.ready=true;
+  IMG[5]=arr[6]; Panels.init(arr[7],{6:arr[8],7:arr[9],smoke:arr[10]}); st.ready=true;
 }).catch(e=>{ $('msg').textContent='読み込みエラー: '+e.message; console.error(e); });
 (function loop(ms){ frame(ms/1000); requestAnimationFrame(loop); })(performance.now());
 </script>

@@ -5,222 +5,166 @@
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Beats</title>
+<link rel="stylesheet" href="fonts.css?v=1208a">
 <style>
-  html,body{margin:0;height:100%;background:#000;color:#dde;overflow:hidden;
-    font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;-webkit-user-select:none;user-select:none}
-  #ar{position:fixed;inset:0}
-  #crt{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
-  :root{--hr:150px;--hf:20px}
-  #dim{position:fixed;inset:0;z-index:2;pointer-events:none;
-    background:radial-gradient(circle at 50% 50%,rgba(0,0,0,0) calc(var(--hr) - var(--hf)),rgba(0,0,0,.76) var(--hr))}
-  #ar canvas{-webkit-mask-image:radial-gradient(circle at 50% 50%,#000 calc(var(--hr) - var(--hf)),transparent var(--hr));
-    mask-image:radial-gradient(circle at 50% 50%,#000 calc(var(--hr) - var(--hf)),transparent var(--hr))}
-  #ring{position:fixed;left:50%;top:50%;width:calc(var(--hr)*2 - var(--hf));height:calc(var(--hr)*2 - var(--hf));transform:translate(-50%,-50%);
-    border:1px solid rgba(225,230,255,.45);border-radius:50%;z-index:4;pointer-events:none;transition:opacity .5s}
-  #hint{position:fixed;left:0;right:0;bottom:calc(34px + env(safe-area-inset-bottom));text-align:center;z-index:4;
-    font-size:12px;letter-spacing:.08em;color:#ccd;transition:opacity .5s;text-shadow:0 0 6px #000}
+  html,body{margin:0;height:100%;background:#000;color:#dde;overflow:hidden;font-family:"Helvetica Neue",Helvetica,Arial,"Hiragino Sans","Noto Sans JP",sans-serif;-webkit-user-select:none;user-select:none}
+  #ar{position:fixed;inset:0} #ar video{opacity:0}
+  #hint{font-family:BJ,"Hiragino Sans",sans-serif;position:fixed;left:0;right:0;bottom:calc(34px + env(safe-area-inset-bottom));text-align:center;z-index:4;font-size:12px;line-height:1.9;letter-spacing:.06em;color:#ccd;transition:opacity .5s;text-shadow:0 0 6px #000;pointer-events:none}
   #mute{position:fixed;right:12px;top:calc(12px + env(safe-area-inset-top));z-index:5;display:none}
-  button{background:rgba(16,16,22,.8);color:#ccd;border:1px solid #3a3d4a;border-radius:4px;padding:8px 12px;font:inherit;font-size:12px}
-  #intro{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;
-    background:#000;text-align:center;padding:24px}
-  #intro h1{font-weight:400;letter-spacing:.5em;margin:0 0 0 .5em;font-size:22px}
-  #intro p{margin:0;font-size:12px;line-height:2;color:#99a}
-  #go{font-size:14px;padding:12px 32px;letter-spacing:.2em;background:#dde;color:#000;border-color:#dde}
-  #alt{font-size:11px;color:#778}
-  #err{font-size:11px;color:#c99;line-height:1.8;max-width:280px}
+  button{background:rgba(16,16,22,.6);color:#ccd;border:1px solid #3a3d4a;border-radius:4px;padding:8px 12px;font:inherit;font-size:12px}
+  /* 開始画面：文字だけ。背景にAR画面と同じノイズ */
+  #intro{position:fixed;inset:0;z-index:10;background:#000;transition:opacity .6s}
+  #intro.off{opacity:0;pointer-events:none}
+  #crt{position:absolute;inset:0;width:100%;height:100%}
+  #copy{position:absolute;left:0;right:0;top:calc(54% + 7px);transform:translateY(-50%);text-align:center;font-family:BJ,"Hiragino Sans",sans-serif;font-weight:400;color:#d6d6d6}
+  #copy p{margin:0;font-size:14.6px;line-height:31.5px;letter-spacing:.105em;text-indent:.105em}
+  #go{display:inline-block;margin-top:38px;padding:14px 26px;min-height:58px;background:none;border:0;border-radius:0;color:#c6c6c6;font:400 29px/1 BL,Helvetica,Arial,sans-serif;letter-spacing:.045em;cursor:pointer;-webkit-tap-highlight-color:transparent}
+  #go>span{display:inline-block;transform:scaleY(.9);white-space:pre;position:relative}
+  #intro i{font-style:normal;visibility:hidden} #intro i.on{visibility:visible}
+  /* 入力バー。文字の位置がずれないように、幅は取らない */
+  #bar{position:absolute;width:1.5px;background:#d6d6d6;pointer-events:none;left:0;top:0;height:16px}
+  #bar.wait{animation:bl 1.06s steps(1) infinite} @keyframes bl{0%,50%{opacity:1}50.01%,100%{opacity:0}}
+  #err{position:absolute;left:0;right:0;top:calc(54% + 127px);font-size:12px;color:#b9a;line-height:2;text-align:center;padding:0 24px;font-family:BJ,"Hiragino Sans",sans-serif}
+  #dbg{position:fixed;left:8px;top:calc(12px + env(safe-area-inset-top));z-index:6;font:10px/1.5 ui-monospace,Menlo,monospace;color:#9f9;text-shadow:0 0 3px #000;white-space:pre}
 </style>
 <script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/"}}</script>
 </head>
 <body>
 <div id="ar"></div>
-<canvas id="crt"></canvas>
-<div id="dim"></div>
-<div id="ring" style="opacity:0"></div>
 <div id="hint" style="opacity:0">ポスター全体が画面に入るように向けてください<br>円の中で心臓が動きだします</div>
 <button id="mute">音 ON</button>
-<div id="dbg" style="position:fixed;left:8px;top:calc(12px + env(safe-area-inset-top));z-index:6;font-size:10px;color:#9f9;text-shadow:0 0 3px #000"></div>
+<div id="dbg"></div>
 <div id="intro">
-  <h1>Beats</h1>
-  <p>カメラでポスターを読み取ると<br>心臓が動きだします<br>音が出ます</p>
-  <button id="go">はじめる</button>
-  <a id="alt" href="view.html">カメラを使わずに見る</a>
-  <div id="err"></div>
+  <canvas id="crt"></canvas>
+  <div id="copy"><p>カメラでポスターを読み取ると、</p><p>心臓が動き出します</p><p>音が出ます</p><button id="go" aria-label="START"><span></span></button></div>
+  <div id="bar"></div>
+  <div id="err" role="alert"></div>
 </div>
-<script src="layout.js"></script>
-<script src="panels.js"></script>
-<script src="heart_glsl.js"></script>
+<script>
+// ---------------------------------------------------------------- 開始画面：ノイズと、速めのタイピング
+{ const $=i=>document.getElementById(i), calm=matchMedia('(prefers-reduced-motion:reduce)').matches, c=$('crt'), x=c.getContext('2d'); let scan,grain,vig,k=1,run=true,last=0,typing=0;
+  function size(){ const d=Math.min(devicePixelRatio||1,2), W=c.width=Math.round(innerWidth*d), H=c.height=Math.round(innerHeight*d), p=Math.max(2,Math.round(1.5*d)), s=document.createElement('canvas'); s.width=1; s.height=p; const q=s.getContext('2d'); q.fillStyle='rgba(0,0,0,.34)'; q.fillRect(0,p-Math.max(1,Math.round(p*.45)),1,p); scan=x.createPattern(s,'repeat');
+    grain=[0,1,2,3].map(()=>{ const g=document.createElement('canvas'); g.width=g.height=160; const y=g.getContext('2d'), I=y.createImageData(160,160); for(let i=0;i<I.data.length;i+=4){ const r=Math.random(); I.data[i]=196; I.data[i+1]=208; I.data[i+2]=232; I.data[i+3]=r<.45?0:Math.pow(Math.random(),1.7)*74; } y.putImageData(I,0,0); return x.createPattern(g,'repeat'); }); k=Math.max(1,Math.round(d*1.1));
+    vig=x.createRadialGradient(W/2,H*.52,Math.min(W,H)*.2,W/2,H*.52,Math.hypot(W,H)*.58); vig.addColorStop(0,'rgba(0,0,0,0)'); vig.addColorStop(1,'rgba(0,0,0,.72)'); }
+  function draw(ms){ if(!run) return; requestAnimationFrame(draw); if(ms-last<33) return; last=ms; const t=ms/1000, W=c.width, H=c.height; x.setTransform(1,0,0,1,0,0); x.globalAlpha=1; x.fillStyle='#000'; x.fillRect(0,0,W,H);
+    const by=((t*.17)%1.25-.12)*H, bh=H*.1, g=x.createLinearGradient(0,by-bh,0,by+bh); g.addColorStop(0,'rgba(190,208,255,0)'); g.addColorStop(.5,'rgba(190,208,255,.07)'); g.addColorStop(1,'rgba(190,208,255,0)'); x.fillStyle=g; x.fillRect(0,by-bh,W,bh*2);
+    x.save(); x.scale(k,k); x.translate(-(Math.random()*160|0),-(Math.random()*160|0)); x.fillStyle=grain[Math.random()*4|0]; x.globalAlpha=.8+Math.random()*.2; x.fillRect(0,0,W/k+160,H/k+160); x.restore();
+    x.fillStyle=scan; x.fillRect(0,0,W,H); x.fillStyle=vig; x.fillRect(0,0,W,H); if(calm) run=false; }
+  const wait=ms=>new Promise(r=>setTimeout(r,ms)), lay=(el,s)=>{ el.textContent=''; return [...s].map(ch=>{ const i=document.createElement('i'); i.textContent=ch; el.append(i); return i; }); };
+  let at=null; function bar(el,big){ at=[el,big]; const r=el.getBoundingClientRect(), o=$('intro').getBoundingClientRect(), b=$('bar').style, h=big?27:16; b.height=h+'px'; b.transform=`translate(${(r.right-o.left+(big?3:0)).toFixed(1)}px,${(r.top-o.top+r.height/2-h/2-(big?.5:0)).toFixed(1)}px)`; }
+  async function type(list,ms,big,me){ for(const i of list){ if(me!==typing) return; i.className='on'; bar(i,big); if(!calm) await wait(ms*(.65+Math.random()*.7)); } }
+  const P=[...document.querySelectorAll('#copy p')], S=$('go').firstElementChild, lines=P.map(p=>lay(p,p.textContent));
+  // START / LOADING / RETRY を打ち直す
+  window.introWord=async(w,ms=38)=>{ const me=++typing; lines.flat().forEach(i=>i.className='on'); $('bar').className=''; $('go').setAttribute('aria-label',w); await type(lay(S,w),ms,true,me); if(me===typing) $('bar').className='wait'; };
+  window.introEnd=()=>{ $('intro').classList.add('off'); setTimeout(()=>{ run=false; $('intro').style.display='none'; },650); };
+  const first=lay(S,'START'); size(); requestAnimationFrame(draw); addEventListener('resize',()=>{ size(); if(at) bar(...at); });
+  (document.fonts&&document.fonts.load?Promise.race([Promise.all([document.fonts.load('15px BJ','心'),document.fonts.load('29px BL','S')]),wait(1200)]):wait(0)).catch(()=>{}).then(async()=>{ const me=++typing; bar(lines[0][0],false); $('bar').style.opacity=''; await wait(calm?0:260); for(const l of lines){ await type(l,24,false,me); if(!calm) await wait(60); } if(!calm) await wait(90); await type(first,46,true,me); if(me===typing) $('bar').className='wait'; });
+}
+</script>
+<script src="layout.js"></script><script src="panels.js?v=1208a"></script><script src="music.js?v=1208a"></script><script src="heart_glsl.js"></script>
 <script type="module">
 import * as THREE from 'three';
 import { MindARThree } from './lib/mindar/mindar-image-three.prod.js';
-
-const LY=window.LAYOUT, M=LY.meta, AN=LY.an, PW=M['0'].w, PH=M['0'].h, ASPECT=PH/PW;
-const $=id=>document.getElementById(id);
-const QS=new URLSearchParams(location.search), DBG=QS.has('debug'), NEAR0=+(QS.get('n0')||.28), NEAR1=+(QS.get('n1')||1);
-const sm=(a,b,x)=>{const t=Math.min(Math.max((x-a)/(b-a),0),1);return t*t*(3-2*t)};
-const S2=(AN.L1.s2-AN.L1.s1)/(AN.L1.s1b-AN.L1.s1);
+const LY=window.LAYOUT, M=LY.meta, AN=LY.an, PW=M['0'].w, PH=M['0'].h, ASPECT=PH/PW, $=id=>document.getElementById(id);
+const QS=new URLSearchParams(location.search), num=(k,d)=>QS.has(k)?+QS.get(k):d, DBG=QS.has('debug');
+const C={near0:num('n0',.28),near1:num('n1',1),zoom:num('zoom',1.05),hole:num('hole',.52),pop:num('pop',.8),lift:num('lift',.05),calm:num('calm',1)};
+const sm=(a,b,x)=>{const t=Math.min(Math.max((x-a)/(b-a),0),1);return t*t*(3-2*t)}, S2=(AN.L1.s2-AN.L1.s1)/(AN.L1.s1b-AN.L1.s1);
 const load=s=>new Promise((r,j)=>{const i=new Image();i.onload=()=>r(i);i.onerror=j;i.src=s;});
-
-// ---------------------------------------------------------------- 状態
-const st={bpm:62,phase:0,beatN:0,last:0,beats:null,sound:true,found:false,vis:0,dist:3,cov:.3,near:0,lastSched:0,started:false};
-window.__ar=st;
-
-// ---------------------------------------------------------------- 音（心音を合成。距離で音量が変わる）
-let ac=null,master=null,out=null,an=null,fbuf=null,noiseBuf=null;
-function initAudio(){ if(ac) return; const AC=window.AudioContext||window.webkitAudioContext; ac=new AC();
-  try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}   // マナーモードでも鳴るように
-  const comp=ac.createDynamicsCompressor(); comp.threshold.value=-18; comp.ratio.value=4;
-  master=ac.createGain(); out=ac.createGain(); out.gain.value=0; an=ac.createAnalyser(); an.fftSize=1024; an.smoothingTimeConstant=.55;
-  master.connect(comp); comp.connect(an); comp.connect(out); out.connect(ac.destination);
-  fbuf=new Uint8Array(an.frequencyBinCount);
-  noiseBuf=ac.createBuffer(1,ac.sampleRate*.2,ac.sampleRate); const d=noiseBuf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
-  const s=ac.createBufferSource(); s.buffer=ac.createBuffer(1,1,ac.sampleRate); s.connect(ac.destination); s.start(0); }
-function thump(t,f,dur,g){
-  const o=ac.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(f*1.7,t); o.frequency.exponentialRampToValueAtTime(f,t+.045);
-  const gg=ac.createGain(); gg.gain.setValueAtTime(.0001,t); gg.gain.exponentialRampToValueAtTime(g,t+.008); gg.gain.exponentialRampToValueAtTime(.0001,t+dur);
-  o.connect(gg).connect(master); o.start(t); o.stop(t+dur+.05);
-  const o2=ac.createOscillator(); o2.type='triangle'; o2.frequency.setValueAtTime(f*3.2,t); o2.frequency.exponentialRampToValueAtTime(f*2.6,t+.05);
-  const g2=ac.createGain(); g2.gain.setValueAtTime(.0001,t); g2.gain.exponentialRampToValueAtTime(g*.45,t+.006); g2.gain.exponentialRampToValueAtTime(.0001,t+dur*.6);
-  o2.connect(g2).connect(master); o2.start(t); o2.stop(t+dur+.05);
-  const n=ac.createBufferSource(); n.buffer=noiseBuf; const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=420;
-  const g3=ac.createGain(); g3.gain.setValueAtTime(g*.5,t); g3.gain.exponentialRampToValueAtTime(.0001,t+.05);
-  n.connect(lp).connect(g3).connect(master); n.start(t); n.stop(t+.08); }
-function schedule(now,period){ if(!ac) return;
-  const lastB=st.beats[st.beats.length-1], tn=lastB.t+period;            // 次の拍（S1）
-  if(tn>st.lastSched+.05 && tn-now<.25){ const at=ac.currentTime+Math.max(0,tn-now);
-    thump(at,52,.22,.9); thump(at+period*S2,68,.16,.7); st.lastSched=tn; } }
+const st={phase:0,beatN:0,last:0,sound:true,found:false,seen:false,vis:0,rise:0,cov:.3,near:0,zone:null,started:false,fps:0,trk:0}; window.__ar=st;
+Music.prefetch(); for(const e of ['click','touchend']) document.addEventListener(e,()=>{ if(st.boot) Music.unlock(); });
 $('mute').onclick=()=>{ st.sound=!st.sound; $('mute').textContent=st.sound?'音 ON':'音 OFF'; };
+const beatEnv=ph=>{ const k=(x,w)=>x<0?0:Math.exp(-x/w); return ph<S2?k(ph,.09):.6*k(ph-S2,.07); };
 
-// ---------------------------------------------------------------- 拍の形
-function beatEnv(ph){ const k=(x,at,w)=>{const d=x-at; return d<0?Math.exp(-Math.pow(d/.012,2)):Math.exp(-d/w);};
-  return (ph<S2-.02?k(ph,0,.09):0)+(ph>=S2-.02?.6*k(ph,S2,.07):0)+(ph>.985?Math.exp(-Math.pow((ph-1)/.012,2)):0); }
+// ---------------------------------------------------------------- 姿勢：読み取った値（raw）と、手ブレを抜いた値（S）
+const raw=new THREE.Matrix4(), S=new THREE.Matrix4(), rp=new THREE.Vector3(), rq=new THREE.Quaternion(), rs=new THREE.Vector3(), sp=new THREE.Vector3(), sq=new THREE.Quaternion(); let ss=1, fresh=true, TAN=.41;
+function calm(dt){ raw.decompose(rp,rq,rs); if(fresh){ sp.copy(rp); sq.copy(rq); ss=rs.x; fresh=false; }
+  // 小さい揺れはほとんど無視して、大きく動かしたときだけ素早く追いつく
+  const ax=rp.x/-rp.z, ay=rp.y/-rp.z, bx=sp.x/-sp.z, by=sp.y/-sp.z, e=Math.hypot(ax-bx,ay-by)/TAN, kp=(1.8+34*sm(.05,.22,e))*C.calm, kz=2.5+16*sm(.06,.25,Math.abs(Math.log(rp.z/sp.z))), kr=1.9+16*sm(.07,.3,sq.angleTo(rq));
+  const fp=1-Math.exp(-kp*dt), z=sp.z*Math.pow(rp.z/sp.z,1-Math.exp(-kz*dt)); sp.set((bx+(ax-bx)*fp)*-z,(by+(ay-by)*fp)*-z,z); sq.slerp(rq,1-Math.exp(-kr*dt)); ss+=(rs.x-ss)*.1; S.compose(sp,sq,new THREE.Vector3(ss,ss,ss)); }
+// ポスター面 → 画面 の変換（3×3）
+const pm=new THREE.Matrix4(); function plane(m,out){ const e=pm.multiplyMatrices(camera.projectionMatrix,m).elements; return out.set(e[0],e[4],e[12],e[1],e[5],e[13],e[3],e[7],e[15]); }
+const Ar=new THREE.Matrix3(), As=new THREE.Matrix3(), Ai=new THREE.Matrix3(), Hm=new THREE.Matrix3();
 
-// ---------------------------------------------------------------- パネル（2Dで描いてポスターの上に貼る）
-const PCV=document.createElement('canvas'); PCV.width=1024; PCV.height=Math.round(1024*ASPECT);
-const pctx=PCV.getContext('2d'); const psc=PCV.width/PW; const IMG={};
-function drawPanels(t,ph,period,env,spec){
-  pctx.setTransform(1,0,0,1,0,0); pctx.globalAlpha=1; pctx.globalCompositeOperation='source-over'; pctx.clearRect(0,0,PCV.width,PCV.height);
-  const m=M['5']; pctx.globalAlpha=m.op*(.12+.55*env); pctx.drawImage(IMG[5],m.x*psc,m.y*psc,m.w*psc,m.h*psc);
-  const lastB=st.beats[st.beats.length-1];
-  Panels.draw(pctx,psc,{t,ph,period,env,beatN:st.beatN,spec,beats:st.beats,next:{t:lastB.t+period,p:period},mode:'heart',S2}); }
+let crt=null,mindar=null,renderer=null,scene=null,camera=null,anchor=null,world=null,bg=null,camTex=null,vidTex=null,heartMat=null,backMat=null,dust=null,panelTex=null,H3=null,IMG5=null; const PAN=[];
+const PCV=document.createElement('canvas'); PCV.width=1024; PCV.height=Math.round(1024*ASPECT); const pctx=PCV.getContext('2d'), psc=1024/PW;
+const G={uMid:{value:new THREE.Vector2()},uR:{value:200}};        // 円の中心と半径（画素）
+const RAD='uniform vec2 uMid; uniform float uR; float rad(){ return distance(gl_FragCoord.xy,uMid)/uR; }\n';
 
-// ---------------------------------------------------------------- 心臓（立体メッシュとしてポスターから浮かせる）
-let heartMat=null, panelMat=null, panelTex=null, H3=null;
-function heartShaders(){
-  let vs=window.HEART_GLSL.VS.replace('#version 300 es\n','');
-  vs=vs.replace('in vec2 aUV;','in vec2 aUV;\nin vec3 position;\nuniform mat4 modelViewMatrix, projectionMatrix;\nuniform float uZS;');
-  vs=vs.replace(/gl_Position=vec4\(p0\.x\/uSize\.x\*2\.-1\.,1\.-p0\.y\/uSize\.y\*2\.,-p0\.z\/1200\.,1\.\);/,
-    'gl_Position=projectionMatrix*modelViewMatrix*vec4(p0.x/uSize.x-.5,(.5-p0.y/uSize.y)*uSize.y/uSize.x,p0.z*uZS/uSize.x,1.);');
-  let fs=window.HEART_GLSL.FS.replace('#version 300 es\n','');
-  fs=fs.replace('uniform sampler2D uC,uH;','uniform sampler2D uC,uH; uniform float uAlpha;').replace('o=vec4(col,1.);','vec2 ed=min(vUV,1.-vUV)*vec2(1.,uSize.y/uSize.x); o=vec4(col,uAlpha*smoothstep(0.,.025,min(ed.x,ed.y)));');
-  if(vs.indexOf('projectionMatrix*modelViewMatrix')<0) throw new Error('shader patch failed');
-  return {vs,fs}; }
-function heartGeometry(NX,NY){
-  const uv=new Float32Array(NX*NY*2), pos=new Float32Array(NX*NY*3);
-  for(let j=0;j<NY;j++) for(let i=0;i<NX;i++){ const k=j*NX+i; uv[k*2]=i/(NX-1); uv[k*2+1]=j/(NY-1); }
-  const idx=new Uint32Array((NX-1)*(NY-1)*6); let n=0;
-  for(let j=0;j<NY-1;j++) for(let i=0;i<NX-1;i++){ const a=j*NX+i,b=a+1,c=a+NX,d=c+1; idx.set([a,c,b,b,c,d],n); n+=6; }
-  const g=new THREE.BufferGeometry(); g.setAttribute('aUV',new THREE.BufferAttribute(uv,2)); g.setAttribute('position',new THREE.BufferAttribute(pos,3));
-  g.setIndex(new THREE.BufferAttribute(idx,1)); return g; }
-async function rawTex(src){ const t=await new THREE.TextureLoader().loadAsync(src);
-  t.flipY=false; t.colorSpace=THREE.NoColorSpace; t.generateMipmaps=false; t.minFilter=t.magFilter=THREE.LinearFilter;
-  t.wrapS=t.wrapT=THREE.ClampToEdgeWrapping; t.needsUpdate=true; return t; }
+// ---------------------------------------------------------------- カメラ映像（手ブレを抜いた位置に描き直す）。円の外は色を落として暗く
+const BG_FS=`precision highp float; uniform sampler2D uV; uniform mat3 uH,uAi; uniform vec2 uFit; uniform float uLive,uMat,uT,uAsp; varying vec2 vN; ${RAD}
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+void main(){ vec3 r=uH*vec3(vN,1.); vec2 n=mix(r.xy/r.z,vN,uLive), uv=n*uFit*.5+.5; vec3 c=texture2D(uV,uv).rgb; vec2 b=smoothstep(vec2(-.06),vec2(.01),uv)*smoothstep(vec2(-.06),vec2(.01),1.-uv); c*=b.x*b.y;
+  float l=dot(c,vec3(.3,.59,.11)), d=rad(), o=smoothstep(.45,1.35,d);
+  c=mix(c,vec3(l),.35+.6*o); c*=mix(.8,.2,o);                                    // 外へ行くほど色が抜けて暗くなる
+  vec3 q=uAi*vec3(vN,1.); vec2 p=q.xy/q.z; vec2 e=vec2(.5,.5*uAsp)-abs(p); float m=smoothstep(-.006,.03,min(e.x,e.y))*uMat*(1.-smoothstep(1.02,1.5,d));   // 印刷の心臓と線は、縁のぼけた影で隠す
+  c=mix(c,c*.05,m);
+  gl_FragColor=vec4(c,1.); }`;
+const CRT_FS=`precision highp float; uniform float uT,uPx; float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); } varying vec2 vN;
+void main(){ vec2 g=floor(gl_FragCoord.xy/uPx); float fr=floor(uT*30.), n=hash(g+fract(fr*.137)*97.), n2=hash(g.yx+fract(fr*.311)*53.); float a=0., w=0.; if(n<.5) a=n2*.15; else w=n2*.085;
+  a+=step(.55,fract(gl_FragCoord.y/max(2.,floor(uPx*1.5+.5))))*.15; float y=vN.y*.5+.5, b=1.12-mod(uT*.17,1.25); w+=.04*exp(-pow((y-b)/.05,2.)); a+=hash(vec2(fr,3.))*.035; float o=1.-(1.-a)*(1.-w); gl_FragColor=vec4(vec3(.78,.84,1.)*w/max(o,.001),o); }`;
+function makeBg(){ const q=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({transparent:true,depthTest:false,depthWrite:false,uniforms:{uT:{value:0},uPx:{value:2}},vertexShader:'varying vec2 vN; void main(){ vN=position.xy; gl_Position=vec4(position.xy,0.,1.); }',fragmentShader:CRT_FS})); q.frustumCulled=false; q.renderOrder=50; scene.add(q); crt=q.material.uniforms; const g=new THREE.PlaneGeometry(2,2); bg=new THREE.Mesh(g,new THREE.ShaderMaterial({depthTest:false,depthWrite:false,uniforms:{uV:{value:null},uH:{value:Hm},uAi:{value:Ai},uFit:{value:new THREE.Vector2(1,1)},uLive:{value:1},uMat:{value:0},uT:{value:0},uAsp:{value:ASPECT},...G},vertexShader:'varying vec2 vN; void main(){ vN=position.xy; gl_Position=vec4(position.xy,0.,1.); }',fragmentShader:BG_FS})); bg.frustumCulled=false; bg.renderOrder=-10; scene.add(bg); }
 
-// ---------------------------------------------------------------- ブラウン管っぽいノイズ（画面全体）
-const CRT={};
-function holeSize(){ const r=Math.min(innerWidth,innerHeight)*+(QS.get('hole')||.38); document.documentElement.style.setProperty('--hr',r.toFixed(1)+'px'); document.documentElement.style.setProperty('--hf',(r*.14).toFixed(1)+'px'); }
-addEventListener('resize',holeSize); holeSize();
-function crtInit(){ const dpr=Math.min(devicePixelRatio||1,2), c=$('crt'); c.width=Math.round(innerWidth*dpr); c.height=Math.round(innerHeight*dpr);
-  const W=c.width,H=c.height; CRT.ctx=c.getContext('2d');
-  const pitch=Math.max(2,Math.round(1.5*dpr)), sp=document.createElement('canvas'); sp.width=1; sp.height=pitch;
-  const sx=sp.getContext('2d'); sx.fillStyle='rgba(0,0,0,.16)'; sx.fillRect(0,pitch-Math.max(1,Math.round(pitch*.45)),1,Math.max(1,Math.round(pitch*.45)));
-  CRT.scan=CRT.ctx.createPattern(sp,'repeat');
-  CRT.noise=[0,1,2,3].map(()=>{ const cc=document.createElement('canvas'); cc.width=cc.height=128; const x=cc.getContext('2d'), id=x.createImageData(128,128);
-    for(let i=0;i<id.data.length;i+=4){ if(Math.random()<.5){ id.data[i+3]=Math.random()*38; } else { id.data[i]=id.data[i+1]=id.data[i+2]=255; id.data[i+3]=Math.random()*22; } }
-    x.putImageData(id,0,0); return CRT.ctx.createPattern(cc,'repeat'); });
-  CRT.grain=Math.max(1,Math.round(dpr*1.1));
-  const v=document.createElement('canvas'); v.width=W; v.height=H; const vx=v.getContext('2d');
-  const g=vx.createRadialGradient(W/2,H*.48,Math.min(W,H)*.35,W/2,H*.48,Math.hypot(W,H)*.6);
-  g.addColorStop(0,'rgba(0,0,0,0)'); g.addColorStop(1,'rgba(0,0,0,.3)'); vx.fillStyle=g; vx.fillRect(0,0,W,H); CRT.vig=v; }
-function drawCRT(t){ const c=CRT.ctx; if(!c) return; const W=$('crt').width,H=$('crt').height;
-  c.setTransform(1,0,0,1,0,0); c.globalCompositeOperation='source-over'; c.globalAlpha=1; c.clearRect(0,0,W,H);
-  c.drawImage(CRT.vig,0,0);
-  const by=((t*.17)%1.25-.12)*H, bh=H*.09, g=c.createLinearGradient(0,by-bh,0,by+bh);
-  g.addColorStop(0,'rgba(200,215,255,0)'); g.addColorStop(.5,'rgba(200,215,255,.035)'); g.addColorStop(1,'rgba(200,215,255,0)');
-  c.fillStyle=g; c.fillRect(0,by-bh,W,bh*2);
-  c.save(); c.translate(0,(Math.random()<.04?1:0)); c.fillStyle=CRT.scan; c.fillRect(0,-2,W,H+4); c.restore();
-  c.save(); const k=CRT.grain; c.scale(k,k); c.translate(-(Math.random()*128|0),-(Math.random()*128|0));
-  c.fillStyle=CRT.noise[(Math.random()*4)|0]; c.globalAlpha=.75+Math.random()*.25; c.fillRect(0,0,W/k+128,H/k+128); c.restore();
-  c.globalAlpha=1; c.fillStyle=`rgba(0,0,0,${(Math.random()*.035).toFixed(3)})`; c.fillRect(0,0,W,H); }
-addEventListener('resize',crtInit); crtInit();
+// ---------------------------------------------------------------- 心臓：ポスターから浮かせて、前後に厚みを持たせる
+function heartShaders(back){ let vs=HEART_GLSL.VS.replace('#version 300 es\n','').replace('in vec2 aUV;','in vec2 aUV;\nin vec3 position;\nuniform mat4 modelViewMatrix, projectionMatrix;\nuniform float uZS,uLift;\nout float vRim;').replace('vFace=nD.z;','vFace=nD.z; { vec3 ns=normalize(vec3(nD.x*uZS,-nD.y*uZS,nD.z)), vp=(modelViewMatrix*vec4(p0.x/uSize.x-.5,(.5-p0.y/uSize.y)*uSize.y/uSize.x,max(p0.z,-20.)*uZS/uSize.x+uLift,1.)).xyz; vRim=abs(dot(normalize(mat3(modelViewMatrix)*ns),normalize(vp))); }');
+  vs=vs.replace(/gl_Position=vec4\(p0\.x\/uSize\.x\*2\.-1\.,1\.-p0\.y\/uSize\.y\*2\.,-p0\.z\/1200\.,1\.\);/,'gl_Position=projectionMatrix*modelViewMatrix*vec4(p0.x/uSize.x-.5,(.5-p0.y/uSize.y)*uSize.y/uSize.x,max(p0.z,-20.)*uZS/uSize.x+uLift,1.);');
+  let fs=HEART_GLSL.FS.replace('#version 300 es\n','').replace('uniform sampler2D uC,uH;','uniform sampler2D uC,uH; uniform float uAlpha; in float vRim; '+RAD);
+  fs=fs.replace('o=vec4(col,1.);',`float mx=max(col.r,max(col.g,col.b)), a=smoothstep(.045,.2,mx); vec2 ed=min(vUV,1.-vUV); a*=smoothstep(0.,.05,min(ed.x,ed.y))*(1.-smoothstep(.7,1.36,rad()))*mix(.62,1.,smoothstep(.01,.2,vRim)); if(a<.02) discard;
+  ${back?'col=mix(vec3(dot(col,vec3(.33))),col,.8)*vec3(.5,.6,.95)*.55; a*=.5;':'a*=mix(.45,1.,smoothstep(.06,.32,vFace)); '} o=vec4(col,a*uAlpha);`);
+  if(!vs.includes('uLift,1.)')) throw new Error('shader'); return {vs,fs}; }
+function heartGeo(NX,NY){ const uv=new Float32Array(NX*NY*2), idx=new Uint32Array((NX-1)*(NY-1)*6); let n=0; for(let j=0;j<NY;j++) for(let i=0;i<NX;i++){ const k=j*NX+i; uv[k*2]=i/(NX-1); uv[k*2+1]=j/(NY-1); if(i<NX-1&&j<NY-1){ idx.set([k,k+NX,k+1,k+1,k+NX,k+NX+1],n); n+=6; } }
+  const g=new THREE.BufferGeometry(); g.setAttribute('aUV',new THREE.BufferAttribute(uv,2)); g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(NX*NY*3),3)); g.setIndex(new THREE.BufferAttribute(idx,1)); return g; }
+async function rawTex(src){ const t=await new THREE.TextureLoader().loadAsync(src); t.flipY=false; t.colorSpace=THREE.NoColorSpace; t.generateMipmaps=false; t.minFilter=t.magFilter=THREE.LinearFilter; t.wrapS=t.wrapT=THREE.ClampToEdgeWrapping; t.needsUpdate=true; return t; }
 
-// ---------------------------------------------------------------- AR
-let mindar=null, renderer=null, scene=null, camera=null, anchor=null;
-const wp=new THREE.Vector3(), ws=new THREE.Vector3(), wq=new THREE.Quaternion(), pt=new THREE.Vector3(), pb=new THREE.Vector3();
-function frame(t){
-  const gap=st.last?t-st.last:0, dt=st.last?Math.min(gap,.1):0; st.last=t;
-  const period=60/st.bpm;
-  if(gap>.5) st.beats=null;
-  if(!st.beats){ st.beats=[]; for(let k=6;k>=0;k--) st.beats.push({t:t-st.phase*period-k*period,p:period}); }
-  const np=st.phase+dt/period; if(np>=1){ st.beatN++; st.beats.push({t:t-(np-1)*period,p:period}); if(st.beats.length>10) st.beats.shift(); } st.phase=np%1;
-  const ph=st.phase, env=beatEnv(ph);
-  // 距離（ポスターの幅=1）：A1なら1は約60cm
-  if(st.found&&anchor){ anchor.group.updateWorldMatrix(true,false); anchor.group.matrixWorld.decompose(wp,wq,ws); const d=wp.length()/ws.x; if(isFinite(d)&&d>0) st.dist+=(d-st.dist)*Math.min(1,dt*6);
-    // 画面の中でポスターがどのくらいの高さに見えているか（1=画面の高さいっぱい）。機種ごとの画角の違いに左右されない
-    pt.set(0,ASPECT/2,0); anchor.group.localToWorld(pt); pt.project(camera);
-    pb.set(0,-ASPECT/2,0); anchor.group.localToWorld(pb); pb.project(camera);
-    const cov=Math.abs(pt.y-pb.y)/2; if(isFinite(cov)) st.cov+=(cov-st.cov)*Math.min(1,dt*5); }
-  st.near=sm(NEAR0,NEAR1,st.cov);
-  st.vis+=((st.found?1:0)-st.vis)*Math.min(1,dt*(st.found?5:8));
-  // 心臓：遠いと小さく、近いと大きく鼓動する
-  if(heartMat){ const U=heartMat.uniforms; U.uPh.value=ph; U.uT.value=t; U.uAmp.value=.15+.6*st.near; U.uAlpha.value=st.vis*(DBG?.45:1); }
-  // 音：見つけているときだけ、近いほど大きく
-  if(out){ const v=st.sound? st.vis*(.12+.88*Math.pow(st.near,1.4)) : 0; out.gain.setTargetAtTime(v,ac.currentTime,.08); }
-  let spec=null; if(an){ an.getByteFrequencyData(fbuf); spec=fbuf; }
-  if(panelMat&&st.vis>.01){ drawPanels(t,ph,period,env,spec); panelTex.needsUpdate=true; panelMat.opacity=st.vis; }
-  schedule(t,period);
-  $('ring').style.opacity=st.found?0:1; $('hint').style.opacity=st.found?0:1;
-  drawCRT(t);
-  if(DBG) $('dbg').textContent=`found ${st.found?1:0}  大きさ ${st.cov.toFixed(2)}  近さ ${st.near.toFixed(2)}  距離 ${st.dist.toFixed(2)}`;
-}
-window.__frame=frame;
+// ---------------------------------------------------------------- まわりのパネル：1枚ずつ別の奥行きと向きで浮かせる（x,y,w,h=ポスターのpx、z=手前への距離、ry=内向きの角度）
+const PANELS=[['spec',0,1385,714,382,.035,.10,0],['meter',861,1200,415,400,.075,-.2,1],['abp',0,150,430,308,.12,.24,4],['tracker',896,0,380,600,.15,-.2,5],['pcg',0,1105,446,345,.17,.22,6],['ecg',890,895,386,302,.2,-.2,7]];
+function makePanels(){ for(const [id,x,y,w,h,z,ry,ord] of PANELS){ const g=new THREE.PlaneGeometry(w/PW,h/PW), uv=g.attributes.uv; for(let i=0;i<uv.count;i++) uv.setXY(i,(x+uv.getX(i)*w)/PW,1-(y+(1-uv.getY(i))*h)/PH);
+    const m=new THREE.Mesh(g,new THREE.ShaderMaterial({transparent:true,depthTest:false,depthWrite:false,uniforms:{uP:{value:panelTex},uA:{value:0},uE:{value:1},...G},vertexShader:'varying vec2 vU; void main(){ vU=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+      fragmentShader:`uniform sampler2D uP; uniform float uA,uE; varying vec2 vU; ${RAD} void main(){ vec4 c=texture2D(uP,vU); gl_FragColor=vec4(c.rgb*uE,c.a*uA*(1.-smoothstep(.86,1.3,rad()))); }`}));
+    m.renderOrder=ord; m.frustumCulled=false; m.userData={id,z,ry,cx:(x+w/2)/PW-.5,cy:(.5-(y+h/2)/PH)*ASPECT,k:PAN.length}; world.add(m); PAN.push(m); } }
+// エコーの粒を空間に散らす（奥行きの手がかり）
+function makeDust(){ const n=260, p=new Float32Array(n*3), a=new Float32Array(n); for(let i=0;i<n;i++){ const r=Math.random; p[i*3]=(r()-.5)*1.15; p[i*3+1]=(r()-.5)*1.15*ASPECT; p[i*3+2]=.02+Math.pow(r(),1.4)*.55; a[i]=r(); } const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(p,3)); g.setAttribute('aR',new THREE.BufferAttribute(a,1));
+  dust=new THREE.Points(g,new THREE.ShaderMaterial({transparent:true,depthTest:false,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:{uA:{value:0},uT:{value:0},uB:{value:0},uPx:{value:2},uRise:{value:0},...G},vertexShader:'attribute float aR; uniform float uT,uB,uPx,uRise; varying float vR; void main(){ vR=aR; vec3 p=position; p.x+=.012*sin(uT*.5+aR*40.); p.y+=.018*sin(uT*.37+aR*91.); p.z=(p.z+.012*uB)*uRise; vec4 v=modelViewMatrix*vec4(p,1.); gl_Position=projectionMatrix*v; float d=-v.z/length(modelViewMatrix[0].xyz); gl_PointSize=uPx*(.7+1.5*aR)*clamp(2./d,.6,2.6); }',
+    fragmentShader:`uniform float uA,uT; varying float vR; ${RAD} void main(){ float d=length(gl_PointCoord-.5)*2.; float a=exp(-d*d*3.5)-.03; float tw=.55+.45*sin(uT*(1.+vR*2.)+vR*60.); gl_FragColor=vec4(mix(vec3(.45,.6,1.),vec3(1.,.95,.8),step(.82,vR)),max(a,0.)*uA*tw*(.25+.5*vR)*(1.-smoothstep(.6,1.3,rad()))); }`})); dust.frustumCulled=false; dust.renderOrder=8; world.add(dust); }
 
-async function start(){
-  $('go').disabled=true; $('go').textContent='準備中…';
-  initAudio(); try{ await ac.resume(); }catch(e){}
-  try{
-    const [h3,tmpl,tC,tH,t1,t2,t3,i5,i6,i7,ism]=await Promise.all([
-      fetch('assets/h3d.json').then(r=>r.json()), fetch('assets/tmpl.json').then(r=>r.json()),
-      rawTex('assets/L0.jpg'),rawTex('assets/L0_haze.jpg'),rawTex('assets/H1.png'),rawTex('assets/H2.png'),rawTex('assets/H3.png'),
-      load('assets/L5.png'),load('assets/L6.png'),load('assets/L7.png'),load('assets/smoke.png')]);
-    H3=h3; IMG[5]=i5; Panels.init(tmpl,{6:i6,7:i7,smoke:ism});
-    mindar=new MindARThree({container:$('ar'),imageTargetSrc:'assets/target.mind',maxTrack:1,
-      uiLoading:'no',uiScanning:'no',uiError:'no',filterMinCF:+(QS.get('cf')||.0002),filterBeta:+(QS.get('beta')||100),warmupTolerance:5,missTolerance:8});
-    ({renderer,scene,camera}=mindar); renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
-    anchor=mindar.addAnchor(0);
-    const {vs,fs}=heartShaders();
-    heartMat=new THREE.RawShaderMaterial({glslVersion:THREE.GLSL3,vertexShader:vs,fragmentShader:fs,transparent:true,
-      uniforms:{uD:{value:t1},uW:{value:t2},uO:{value:t3},uC:{value:tC},uH:{value:tH},
-        uSize:{value:new THREE.Vector2(PW,PH)},uB:{value:new THREE.Vector2(...H3.V.base)},uA:{value:new THREE.Vector2(...H3.V.apex)},
-        uRA:{value:new THREE.Vector2(...H3.atria[0].c)},uLA:{value:new THREE.Vector2(...H3.atria[1].c)},
-        uHole:{value:new THREE.Vector2(...H3.hole.c)},uHoleR:{value:new THREE.Vector2(H3.hole.a,H3.hole.b)},uCam:{value:new THREE.Vector2(PW/2,PH*.45)},
-        uPh:{value:0},uAmp:{value:.3},uT:{value:0},uZMAX:{value:H3.ZMAX},uZOFF:{value:H3.ZOFF},uDesc:{value:32},uPersp:{value:0},
-        uLight:{value:1},uZS:{value:.32},uAlpha:{value:0}}});
-    const heart=new THREE.Mesh(heartGeometry(160,226),heartMat); heart.frustumCulled=false; heart.renderOrder=1; anchor.group.add(heart);
-    panelTex=new THREE.CanvasTexture(PCV); panelTex.colorSpace=THREE.SRGBColorSpace;
-    panelMat=new THREE.MeshBasicMaterial({map:panelTex,transparent:true,depthTest:false,depthWrite:false,opacity:0});
-    const pm=new THREE.Mesh(new THREE.PlaneGeometry(1,ASPECT),panelMat); pm.position.z=.001; pm.renderOrder=2; anchor.group.add(pm);
+const inv=new THREE.Matrix4(), ro=new THREE.Vector3(), rd=new THREE.Vector3(), pa=new THREE.Vector3(), pb=new THREE.Vector3(); let odd=0;
+function frame(t){ const dt=st.last?Math.min(t-st.last,.1):0; st.last=t; st.fps+=((dt?1/dt:0)-st.fps)*.05;
+  if(st.found&&Music.ready&&!Music.playing) Music.start();
+  // 見失っても少しのあいだは最後の場所に残して、ゆっくり消す
+  st.vis+=((st.found?1:0)-st.vis)*(1-Math.exp(-dt*(st.found?4:2.2))); st.rise+=((st.found?1:0)-st.rise)*(1-Math.exp(-dt*(st.found?1.9:2.5))); if(!st.found&&st.vis<.02) fresh=true;
+  if(st.seen&&!fresh||st.found) calm(dt);
+  if(!fresh){ world.matrix.copy(S); world.matrixWorldNeedsUpdate=true; plane(raw,Ar); plane(S,As); Ai.copy(As).invert(); Hm.multiplyMatrices(Ar,Ai);
+    pa.set(0,ASPECT/2,0).applyMatrix4(S).project(camera); pb.set(0,-ASPECT/2,0).applyMatrix4(S).project(camera); const cov=Math.abs(pa.y-pb.y)/2; if(isFinite(cov)) st.cov+=(cov-st.cov)*Math.min(1,dt*5);
+    inv.copy(S).invert(); ro.set(0,0,0).applyMatrix4(inv); rd.set(0,0,.5).unproject(camera).applyMatrix4(inv).sub(ro); const k=-ro.z/rd.z; st.aim=[(ro.x+rd.x*k+.5)*PW,(.5-(ro.y+rd.y*k)/ASPECT)*PH];
+    const z=st.found&&st.cov>(st.zone?C.zoom-.08:C.zoom)?Music.zoneAt(...st.aim):null; if(z!==st.cand){ st.cand=z; st.candT=t; } else if(t-st.candT>.18) st.zone=z; }
+  st.near=sm(C.near0,C.near1,st.cov);
+  const song=Music.playing, per=song?Music.per:60/62; let T=t, vel=1, beats=null; if(song){ T=Math.max(0,Music.tick(st.sound?st.vis*(.22+.78*Math.pow(st.near,1.2)):0,st.zone)); }
+  const n=Math.floor(T/per), ph=T/per-n; if(song) vel=Music.vel(n); const env=beatEnv(ph)*vel, up=1-Math.pow(1-Math.min(1,st.rise),2);
+  for(const [m,k] of [[heartMat,1],[backMat,-.42]]) if(m){ const U=m.uniforms; U.uPh.value=ph; U.uT.value=t; U.uAmp.value=(.25+.6*st.near)*vel; U.uAlpha.value=st.vis; U.uZS.value=C.pop*k*up; U.uLift.value=(C.lift+.02*env)*up; }
+  for(const m of PAN){ const u=m.userData, f=.006*Math.sin(t*.7+u.k*1.9); m.position.set(u.cx*(1-.1*u.z),u.cy*(1-.06*u.z)+f,u.z*up+f); m.rotation.set(.02*Math.sin(t*.5+u.k),u.ry*up,0); m.material.uniforms.uA.value=st.vis; m.material.uniforms.uE.value=st.zone&&st.zone!=='heart'?(st.zone===u.id?1.25:.55):1; }
+  dust.material.uniforms.uA.value=st.vis; dust.material.uniforms.uT.value=t; dust.material.uniforms.uB.value=env; dust.material.uniforms.uRise.value=up;
+  bg.material.uniforms.uMat.value=st.vis; bg.material.uniforms.uT.value=t%100; crt.uT.value=t%100; bg.material.uniforms.uLive.value=fresh||!st.seen?1:0; bg.material.uniforms.uV.value=fresh||!st.seen?vidTex:camTex;
+  if(st.vis>.01&&(odd^=1)){ const lk=song?Music.LINK:Music.IDLE; pctx.setTransform(1,0,0,1,0,0); pctx.globalAlpha=1; pctx.globalCompositeOperation='source-over'; pctx.clearRect(0,0,PCV.width,PCV.height); beats=[]; for(let k=Math.max(0,n-7);k<=n+1;k++) beats.push({t:k*per,p:per}); Panels.draw(pctx,psc,{t:song?T:0,ph,period:per,env,beatN:song?n:0,spec:null,beats,next:null,mode:'heart',S2,link:lk}); panelTex.needsUpdate=true; }
+  const ask=st.found&&Music.locked; if(ask!==st.ask){ st.ask=ask; $('hint').innerHTML=ask?'画面を一度タップすると音が出ます':HINT; } $('hint').style.opacity=st.found&&!ask?0:1;
+  if(DBG) $('dbg').textContent=`描画 ${st.fps.toFixed(0)}fps  読み取り ${st.trk.toFixed(0)}回/秒\n大きさ ${st.cov.toFixed(2)}  ${st.zone||'全体'}  音 ${Music.ready?(song?'再生中':'準備OK'):'読み込み中'}`; }
+const HINT=$('hint').innerHTML; window.__frame=frame;
+function fit(){ const v=mindar.video, w=innerWidth, h=innerHeight, a=v.videoWidth/v.videoHeight, s=w/h; bg.material.uniforms.uFit.value.set(a>s?s/a:1,a>s?1:a/s); const r=renderer.getPixelRatio(); G.uMid.value.set(w*r/2,h*r/2); G.uR.value=Math.min(w,h)*C.hole*r; TAN=Math.tan(camera.fov*Math.PI/360); crt.uPx.value=r; if(dust) dust.material.uniforms.uPx.value=2.4*r; }
+
+async function start(){ $('go').disabled=true; $('err').textContent=''; introWord('LOADING'); st.boot=true; Music.unlock();
+  try{ const [h3,tmpl,tC,tH,t1,t2,t3,i6,i7,ism,xc,xg,xf]=await Promise.all([fetch('assets/h3d.json').then(r=>r.json()),fetch('assets/tmpl.json').then(r=>r.json()),...['L0.jpg','L0_haze.jpg','H1.png','H2.png','H3.png'].map(f=>rawTex('assets/'+f)),...['L6.png','L7.png','smoke.png','tx_core.png','tx_glow.png','tx_fill.png'].map(f=>load('assets/'+f))]);
+    H3=h3; Panels.init(tmpl,{6:i6,7:i7,smoke:ism,ln:{core:xc,glow:xg,fill:xf}},3);
+    // 読み取りの値はそのまま受け取り、手ブレ抜きはこちらでやる
+    mindar=new MindARThree({container:$('ar'),imageTargetSrc:'assets/target.mind',maxTrack:1,uiLoading:'no',uiScanning:'no',uiError:'no',filterMinCF:1e4,filterBeta:0,warmupTolerance:3,missTolerance:10});
+    ({renderer,scene,camera}=mindar); renderer.setPixelRatio(Math.min(devicePixelRatio||1,2)); anchor=mindar.addAnchor(0); makeBg(); world=new THREE.Group(); world.matrixAutoUpdate=false; scene.add(world);
+    const U=()=>({uD:{value:t1},uW:{value:t2},uO:{value:t3},uC:{value:tC},uH:{value:tH},uSize:{value:new THREE.Vector2(PW,PH)},uB:{value:new THREE.Vector2(...H3.V.base)},uA:{value:new THREE.Vector2(...H3.V.apex)},uRA:{value:new THREE.Vector2(...H3.atria[0].c)},uLA:{value:new THREE.Vector2(...H3.atria[1].c)},uHole:{value:new THREE.Vector2(...H3.hole.c)},uHoleR:{value:new THREE.Vector2(H3.hole.a,H3.hole.b)},uCam:{value:new THREE.Vector2(PW/2,PH*.45)},uPh:{value:0},uAmp:{value:.3},uT:{value:0},uZMAX:{value:H3.ZMAX},uZOFF:{value:H3.ZOFF},uDesc:{value:32},uPersp:{value:0},uLight:{value:1},uZS:{value:0},uLift:{value:0},uAlpha:{value:0},...G});
+    const mk=(back,nx,ny,ord)=>{ const {vs,fs}=heartShaders(back), m=new THREE.RawShaderMaterial({glslVersion:THREE.GLSL3,vertexShader:vs,fragmentShader:fs,transparent:true,depthWrite:!back,depthTest:!back,side:THREE.DoubleSide,uniforms:U()}), o=new THREE.Mesh(heartGeo(nx,ny),m); o.frustumCulled=false; o.renderOrder=ord; world.add(o); return m; };
+    panelTex=new THREE.CanvasTexture(PCV); panelTex.colorSpace=THREE.NoColorSpace; panelTex.generateMipmaps=false; panelTex.minFilter=THREE.LinearFilter; backMat=mk(true,90,127,2); heartMat=mk(false,170,240,3); makePanels(); makeDust();
     anchor.onTargetFound=()=>{ st.found=true; }; anchor.onTargetLost=()=>{ st.found=false; };
-    await mindar.start();
-    $('intro').style.display='none'; $('mute').style.display='block'; st.started=true;
-    renderer.setAnimationLoop(()=>{ frame(performance.now()/1000); renderer.render(scene,camera); });
-  }catch(e){
-    console.error(e); $('go').disabled=false; $('go').textContent='もう一度ためす';
-    $('err').innerHTML='カメラを起動できませんでした。<br>カメラの使用を許可するか、<a href="view.html" style="color:#ccd">カメラを使わずに見る</a>を選んでください。';
-  }
-}
-$('go').onclick=start;
-window.__start=start;
-if(DBG) window.__three={THREE,get anchor(){return anchor},get camera(){return camera}};
+    let lastK=0; anchor.onTargetUpdate=()=>{ if(!anchor.group.visible) return; raw.copy(anchor.group.matrix); if(!camTex){ camTex=new THREE.CanvasTexture(mindar.controller.inputLoader.context.canvas); camTex.colorSpace=THREE.NoColorSpace; camTex.generateMipmaps=false; camTex.minFilter=THREE.LinearFilter; }
+      camTex.needsUpdate=true; renderer.initTexture(camTex); st.seen=true; const k=performance.now(); if(lastK) st.trk+=(1000/(k-lastK)-st.trk)*.1; lastK=k; };      // この姿勢を計算した、その瞬間の映像を背景に使う
+    await mindar.start(); vidTex=new THREE.VideoTexture(mindar.video); vidTex.colorSpace=THREE.NoColorSpace; vidTex.generateMipmaps=false; vidTex.minFilter=THREE.LinearFilter; fit(); addEventListener('resize',()=>setTimeout(fit,60));
+    introEnd(); $('mute').style.display='block'; st.started=true; renderer.setAnimationLoop(()=>{ frame(performance.now()/1000); renderer.render(scene,camera); });
+  }catch(e){ console.error(e); $('go').disabled=false; introWord('RETRY'); $('err').innerHTML='カメラを起動できませんでした<br>カメラの使用を許可してください<br><a href="view.html" style="color:#ccd">カメラを使わずに見る</a>'; } }
+$('go').onclick=start; window.__start=start; window.__x={THREE,raw,S,Hm,get camera(){return camera},get mindar(){return mindar},get camTex(){return camTex},get bg(){return bg}};
 </script>
 </body>
 </html>

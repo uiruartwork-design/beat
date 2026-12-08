@@ -83,7 +83,8 @@ function micAt(t){ const back=Math.round((MIC.tEnd-t)*1000); if(back<0||back>=40
 // ------------------------------------------------------------ スイープ表示（左から右へ書き込み、先に消去ギャップ）
 function Sweep(S,cfg){ return {S,cfg,val:new Float32Array(S.nx),lo:new Float32Array(S.nx),hi:new Float32Array(S.nx),tw:new Float64Array(S.nx).fill(-1e9),lastA:null}; }
 function sample(o,c,t0,t1,fn){ const cfg=o.cfg;
-  if(cfg.minmax){ let lo=1e9,hi=-1e9; const n=Math.max(2,Math.ceil((t1-t0)*1000)+1);
+  if(cfg.minmax&&fn.range){ const r=fn.range(t0,t1); o.lo[c]=r[0]; o.hi[c]=r[1]; o.val[c]=(r[0]+r[1])/2; }
+  else if(cfg.minmax){ let lo=1e9,hi=-1e9; const n=Math.max(2,Math.ceil((t1-t0)*1000)+1);
     for(let i=0;i<n;i++){ const v=fn(t0+(t1-t0)*i/(n-1)); if(v<lo)lo=v; if(v>hi)hi=v; } o.lo[c]=lo; o.hi[c]=hi; o.val[c]=(lo+hi)/2; }
   else o.val[c]=fn((t0+t1)/2); o.tw[c]=t1; }
 function sweepUpdate(o,t,fn){ const nx=o.S.nx, sec=o.cfg.sec, A=Math.floor(t/sec*nx);
@@ -103,7 +104,7 @@ function traceDraw(o,t,head,opt){ const S=o.S, cfg=o.cfg, nx=S.nx, ny=S.ny, gap=
   S.buf.fill(0); let py=null, hy=null;
   for(let c=0;c<nx;c++){
     const ahead=(c-head+nx)%nx; if(gap&&ahead>0&&ahead<=gap){ py=null; continue; }
-    if(o.tw[c]<-1e8){ py=null; continue; }
+    if(o.tw[c]<-1e8||(opt.clean&&c>head)){ py=null; continue; }
     const age=Math.max(0,t-o.tw[c]); let a=cfg.floor+(1-cfg.floor)*Math.exp(-age/cfg.decay);
     if(opt.taper){ const bh=(head-c+nx)%nx; if(bh<opt.taper) a*=.12+.88*sstep(0,opt.taper,bh); }   // 描いている先端は控えめに
     if(opt.endFade) a*=1-sstep(.88,1,c/nx);                                   // 右端は消えるように
@@ -132,7 +133,8 @@ const G={
 'E':['#####','#....','#....','####.','#....','#....','#####'],'F':['#####','#....','#....','####.','#....','#....','#....'],
 'G':['.###.','#...#','#....','#.###','#...#','#...#','.####'],'N':['#...#','#...#','##..#','#.#.#','#..##','#...#','#...#'],
 'O':['.###.','#...#','#...#','#...#','#...#','#...#','.###.'],'Q':['.###.','#...#','#...#','#...#','#.#.#','#..#.','.##.#'],
-'T':['#####','..#..','..#..','..#..','..#..','..#..','..#..'],'Z':['#####','....#','...#.','..#..','.#...','#....','#####'],
+'T':['#####','..#..','..#..','..#..','..#..','..#..','..#..'],'#':['.#.#.','.#.#.','#####','.#.#.','#####','.#.#.','.#.#.'],'S':['.####','#....','#....','.###.','....#','....#','####.'],
+'Z':['#####','....#','...#.','..#..','.#...','#....','#####'],
 '-':['.....','.....','.....','#####','.....','.....','.....'],'.':['.....','.....','.....','.....','.....','.....','..#..'],
 ' ':['.....','.....','.....','.....','.....','.....','.....']};
 const GB={}; for(const k in G){ const p=[]; G[k].forEach((r,y)=>{ for(let x=0;x<5;x++) if(r[x]==='#') p.push(x,y); }); GB[k]=p; }
@@ -179,6 +181,57 @@ function revealDraw(o,x01){ const S=o.S,T=o.T,nx=S.nx,ny=S.ny,c0=o.cfg, hc=Math.
     b*=c0.lead+(1-c0.lead)*sstep(0,c0.taper,behind);                       // 描いている先端は控えめに馴染ませる
     for(let y=0;y<ny;y++){ const i=y*nx+c; S.buf[i]=T[i]*b; } } }
 
+// ------------------------------------------------------------ 音と連動する線：左から右へ書いていく。質感（にじみ、芯の明るさ、粒、色）だけ完成版に似せる
+const LN={};
+const lnS=(nx,cfg)=>Sweep({nx},cfg);
+function off(w,h){ const c=document.createElement('canvas'); return {c,x:c.getContext('2d'),w,h,r:0}; }
+// 下描きの細かさは、画面に出る大きさに合わせる（スマホで重くならないように）
+function lnRes(sc){ const r=Math.round(Math.min(2,Math.max(.75,sc*1.2))*20)/20; if(LN.r===r) return; LN.r=r; for(const k of ['abp','ecg','pcg']) for(const q of [LN[k].a,LN[k].b]){ q.c.width=Math.ceil(q.w*r); q.c.height=Math.ceil(q.h*r); } }
+function lnInit(im){ LN.img=im; const bc=document.createElement('canvas'); bc.width=128; bc.height=96; LN.bl={c:bc,x:bc.getContext('2d')};
+  LN.abp={x:0,y:158,w:424,h:292,base:271,amp:226,sec:2.9,bloom:.45,k:lnS(424,{sec:2.9}),a:off(424,292),b:off(424,292)};
+  LN.ecg={x:896,y:900,w:380,h:290,base:219,amp:170,sec:1.25,bloom:.95,k:lnS(380,{sec:1.25}),a:off(380,290),b:off(380,290)};
+  LN.pcg={x:0,y:1108,w:440,h:340,base:173,amp:128,sec:.742*440/474,bloom:.9,k:lnS(440,{sec:.742*440/474,minmax:true}),a:off(440,340),b:off(440,340)}; }
+function lnReset(){ for(const k of ['abp','ecg','pcg']) if(LN[k]){ const o=LN[k].k; o.lastA=null; o.trig=undefined; o.lastC=-1; o.tw.fill(-1e9); } }
+// 列ごとの濃さを横のグラデにして掛ける。書いている先端で切れるように、境目に点を2つ打つ
+function lnMask(q,al,cuts){ const X=q.x, g=X.createLinearGradient(0,0,q.w,0), ps=[]; for(let i=0;i<=40;i++) ps.push(i/40*q.w); for(const c of cuts) ps.push(c-.6,c+.6); ps.sort((a,b)=>a-b);
+  for(const c of ps) if(c>=0&&c<=q.w) g.addColorStop(c/q.w,'rgba(0,0,0,'+Math.min(1,Math.max(0,al(c))).toFixed(3)+')'); X.globalCompositeOperation='destination-in'; X.globalAlpha=1; X.fillStyle=g; X.fillRect(0,0,q.w,q.h); X.globalCompositeOperation='source-over'; }
+function lnBegin(q){ const X=q.x; X.setTransform(1,0,0,1,0,0); X.globalCompositeOperation='source-over'; X.globalAlpha=1; X.clearRect(0,0,q.c.width,q.c.height); X.setTransform(LN.r,0,0,LN.r,0,0); X.lineJoin=X.lineCap='round'; X.strokeStyle=X.fillStyle='#fff'; return X; }
+function lnTint(X,im,q){ X.globalAlpha=1; X.globalCompositeOperation='source-in'; X.drawImage(im,0,0,480,360); X.globalCompositeOperation='source-over'; }
+function lnPath(X,segs){ X.beginPath(); for(const s of segs) s.forEach(([x,y],i)=>i?X.lineTo(x,y):X.moveTo(x,y)); }
+function lnStroke(X,ws){ for(const [w,a] of ws){ X.lineWidth=w; X.globalAlpha=a; X.stroke(); } }
+const GLOW=[[20,.04],[14,.07],[9.5,.13],[6.5,.22]], CORE=[[4.2,.16],[2.8,.32],[1.5,.5]];
+function lnShow(ctx,sc,L,hx,hy,hot){ const d=(q,a,m)=>{ ctx.globalCompositeOperation=m||'source-over'; ctx.globalAlpha=a; ctx.drawImage(q.c,L.x*sc,L.y*sc,L.w*sc,L.h*sc); }; d(L.a,1); d(L.b,1);
+  if(L.bloom){ const q=LN.bl; q.x.clearRect(0,0,128,96); q.x.drawImage(L.b.c,0,0,128,96); d(q,L.bloom,'lighter'); } ctx.globalCompositeOperation='source-over';   // 縮めて戻したぼけを足して、線を光らせる
+  if(hy!==null&&hot>0){ const r=13, x=(L.x+hx)*sc, y=(L.y+hy)*sc, g=ctx.createRadialGradient(x,y,0,x,y,r*sc); g.addColorStop(0,'rgba(255,250,232,'+(.95*hot).toFixed(3)+')'); g.addColorStop(.2,'rgba(214,224,250,'+(.5*hot).toFixed(3)+')'); g.addColorStop(1,'rgba(120,150,220,0)'); ctx.globalAlpha=1; ctx.fillStyle=g; ctx.fillRect(x-r*sc,y-r*sc,2*r*sc,2*r*sc); }   // 書いている先端の光
+  ctx.globalAlpha=1; }
+function lnSweep(ctx,sc,L,t,fn,opt){ const o=L.k, n=L.w, hd=sweepUpdate(o,t,fn), gap=Math.round(n*.055), fx=(t/L.sec*n%n+n)%n, segs=[[],[]];
+  for(let c=0;c<n;c++){ const ah=(c-hd+n)%n; if((ah>0&&ah<=gap)||o.tw[c]<-1e8) continue; segs[c<=hd?0:1].push([c+.5,L.base-L.amp*o.val[c]]); }
+  const al=c=>{ const b=((fx-c)%n+n)%n/n; return b>1-.055?0:(.55+.45*Math.exp(-b*2.4))*(1-sstep(.66,.95,b))*(opt.fill?.25+.75*sstep(0,.04,b):1)*(opt.edge?opt.edge(c):1); }, cuts=[fx,fx+gap,fx+gap-n];
+  let X=lnBegin(L.a); if(opt.fill){ X.globalAlpha=opt.fill; for(const s of segs) if(s.length>1){ X.beginPath(); X.moveTo(s[0][0],L.base+9); for(const p of s) X.lineTo(p[0],p[1]); X.lineTo(s[s.length-1][0],L.base+9); X.closePath(); X.fill(); } lnTint(X,LN.img.fill,L.a);
+      const g=X.createLinearGradient(0,L.base-L.amp,0,L.base+9); g.addColorStop(0,'rgba(0,0,0,1)'); g.addColorStop(.93,'rgba(0,0,0,.86)'); g.addColorStop(1,'rgba(0,0,0,0)'); X.globalCompositeOperation='destination-in'; X.fillStyle=g; X.fillRect(0,0,L.w,L.h); X.globalCompositeOperation='source-over'; }
+  else { lnPath(X,segs); lnStroke(X,GLOW); lnTint(X,LN.img.glow,L.a); } lnMask(L.a,al,cuts);
+  X=lnBegin(L.b); lnPath(X,segs); lnStroke(X,opt.core||CORE); lnTint(X,opt.fill?LN.img.fill:LN.img.core,L.b); if(opt.fill){ X.globalCompositeOperation='source-atop'; X.globalAlpha=.3; X.fillStyle='#f4e6da'; X.fillRect(0,0,L.w,L.h); X.globalAlpha=1; X.globalCompositeOperation='source-over'; } lnMask(L.b,al,cuts);
+  lnShow(ctx,sc,L,fx,L.base-L.amp*o.val[hd],(opt.hot??.75)*(opt.edge?opt.edge(fx):1)); }
+// 左上：ブラウン管の残光。光の点が線を書き、塗りは線を追いかけて下から立ち上がり、古い所から暗くなって消える。先端の前には何も残さない
+function lnBeam(ctx,sc,L,t,per,fn,idle){ const n=L.w, sec=2*per, lead=.11, o=L.k, T=t+lead; o.cfg.sec=sec; const hd=idle?n-1:sweepUpdate(o,T,x=>fn(x-lead)), fx=idle?n:(T/sec%1)*n, W=sec/n, runs=[];
+  const age=c=>(((fx-c)%n+n)%n)*W, val=c=>idle?fn(16*per-lead+c*W):o.tw[c]<-1e8?null:o.val[c], LIFE=sec*.8; let run=null;
+  for(let c=0;c<n;c++){ const a=idle?.3:age(c), v=val(c); if(v===null||a>LIFE){ run=null; continue; } if(!run||(c===hd+1&&!idle)){ run=[]; runs.push(run); } const e=1-Math.pow(1-Math.min(1,a/.17),3); run.push([c+.5,L.base-L.amp*v,L.base-L.amp*v*e]); }
+  const edge=c=>1-.88*sstep(310,422,c), life=a=>1-sstep(LIFE*.5,LIFE,a), k=(hold,tau,hot)=>c=>{ const a=idle?.25:age(c); return edge(c)*(idle?.85:(hold+(1-hold)*Math.exp(-a/tau)*hot)*life(a)); }, cuts=idle?[]:[fx];
+  let X=lnBegin(L.a); X.globalAlpha=.97; for(const r of runs) if(r.length>1){ X.beginPath(); X.moveTo(r[0][0],L.base+8); for(const p of r) X.lineTo(p[0],p[2]); X.lineTo(r[r.length-1][0],L.base+8); X.closePath(); X.fill(); } lnTint(X,LN.img.fill,L.a);
+  const g=X.createLinearGradient(0,L.base-L.amp,0,L.base+8); g.addColorStop(0,'rgba(0,0,0,1)'); g.addColorStop(.94,'rgba(0,0,0,.85)'); g.addColorStop(1,'rgba(0,0,0,0)'); X.globalCompositeOperation='destination-in'; X.fillStyle=g; X.fillRect(0,0,L.w,L.h); X.globalCompositeOperation='source-over'; lnMask(L.a,k(.62,.5,1),cuts);
+  X=lnBegin(L.b); lnPath(X,runs); lnStroke(X,[[9,.1],[6,.2],[3.6,.34],[1.9,.4]]); lnTint(X,LN.img.fill,L.b); X.globalCompositeOperation='source-atop'; X.globalAlpha=.36; X.fillStyle='#fbeee2'; X.fillRect(0,0,L.w,L.h);
+  if(!idle){ const h=X.createLinearGradient(fx-110,0,fx,0); h.addColorStop(0,'rgba(255,246,232,0)'); h.addColorStop(1,'rgba(255,248,238,1)'); X.globalAlpha=.9; X.fillStyle=h; X.fillRect(fx-110,0,110,L.h); } X.globalAlpha=1; X.globalCompositeOperation='source-over'; lnMask(L.b,k(.6,.45,1),cuts);   // 書いたばかりの線ほど白く光る
+  lnShow(ctx,sc,L,fx,idle?null:L.base-L.amp*(o.val[hd]||0),.95*edge(Math.min(n,fx))); }
+// 心音：1拍ごとに左端から書く。縦は鳴っている音の波形そのまま（細かい揺れは淡く、大きい波は明るく）
+function lnPulse(ctx,sc,L,t,per,fn,still){ const o=L.k, n=L.w, pre=.0645, trig=Math.floor((t+pre)/per)*per-pre, hd=still?n-1:scopeUpdate(o,t,trig,fn), el=still?0:t-trig, fx=still?n:Math.min(n,el/L.sec*n), pt=[];
+  for(let c=0;c<=hd;c++) pt.push(still?still[c]:[o.lo[c],o.hi[c]]);
+  const md=pt.map(p=>(p[0]+p[1])/2), y=v=>L.base-L.amp*v, cr=md.map((m,c)=>{ const p=md[c-1]??m, q=md[c+1]??m, s=.5*m+.25*(p+q), e=Math.abs(pt[c][0])>Math.abs(pt[c][1])?pt[c][0]:pt[c][1], w=e*s>0&&Math.abs(m)>=Math.abs(p)&&Math.abs(m)>=Math.abs(q)?sstep(.1,.3,Math.abs(s)):0; return s*(1-w)+e*w; });
+  const out=still?1:1-sstep(per*.8,per*.985,el), al=c=>c>fx?0:out*(1-sstep(n*.86,n,c))*(still?.9:.55+.45*Math.exp(-(fx-c)/n*L.sec/.28));
+  let X=lnBegin(L.a); lnPath(X,[pt.flatMap((p,c)=>[[c+.25,y(p[0])],[c+.75,y(p[1])]])]); lnStroke(X,[[11,.06],[7,.1],[4.4,.15],[2.6,.22],[1.2,.2]]); lnTint(X,LN.img.glow,L.a); lnMask(L.a,al,[fx]);
+  X=lnBegin(L.b); lnPath(X,[cr.map((m,c)=>[c+.5,y(m)])]); lnStroke(X,CORE); lnTint(X,LN.img.core,L.b); lnMask(L.b,al,[fx]);
+  lnShow(ctx,sc,L,fx,still||fx>=n*.93?null:y(cr[hd]||0),.85); }
+function lnDraw(ctx,sc,F){ const L=F.link; lnRes(sc); lnBeam(ctx,sc,LN.abp,F.t,F.period,L.abp,L.idle); lnSweep(ctx,sc,LN.ecg,F.t,L.ecg,{core:[[7,.16],[5,.3],[3.2,.42],[1.6,.3]],edge:c=>sstep(8,60,c)}); lnPulse(ctx,sc,LN.pcg,F.t,F.period,L.wave,L.still); }
+
 // ------------------------------------------------------------ 組み立て
 const P={}; let DOT=4;
 window.Panels={
@@ -191,12 +244,14 @@ window.Panels={
     P.abp=Sweep(Object.assign(Surface(0,190,385,250,2),{glow:5,core:1,hw:1}),{sec:2.6,base:.88,amp:.80,floor:.3,decay:1.6,halo:.6,fill:.75,fillTo:.96,smoke:.55});
     P.ecg=Sweep(Object.assign(Surface(900,900,376,290,2),{glow:6,core:1,hw:2}),{sec:1.25,base:.755,amp:.634,floor:.3,decay:.9,halo:.6,smoke:.45});
     P.pcg=Sweep(Surface(0,1108,474,340,DOT),{sec:.46,base:.51,amp:.4,floor:0,decay:.32,halo:.45,minmax:true});
+    P.pcgL=Sweep(Object.assign(Surface(0,1108,474,340,2),{glow:5,core:1,hw:1}),{sec:.46,base:.51,amp:.4,floor:.5,decay:1.1,halo:.55,smoke:.45});   // 音と連動するとき：他の線と同じ一本線
     P.trk={S:Surface(915,0,361,580,2.315,2.283)};
     const L=window.LAYOUT;
     P.met=TexPanel(imgs[6],L.meta['6'],L.an.L6,2);
     P.spc=TexPanel(imgs[7],L.meta['7'],L.an.L7,2,1.5,{px:16,py:9,ox:5,oy:5});
-    P.g=0;
+    P.g=0; if(imgs.ln) lnInit(imgs.ln);
   },
+  reset(){ lnReset(); for(const k of ['abp','ecg','pcg','pcgL']){ const o=P[k]; o.lastA=null; o.trig=undefined; o.lastC=-1; o.tw.fill(-1e9); } },
   feedMic(td,sr,dt,t){ // マイクの生の波形を1kHzに間引いてためる
     const n=Math.min(td.length,Math.round(dt*sr)), step=sr/1000; let pk=MIC.peak*.995;
     for(let i=td.length-n;i<td.length;i+=step){ let s=0,c=0; for(let j=0;j<step&&i+j<td.length;j++){ s+=td[(i+j)|0]; c++; } const v=s/c; MIC.buf[MIC.w]=v; MIC.w=(MIC.w+1)%4096; if(Math.abs(v)>pk) pk=Math.abs(v); }
@@ -207,34 +262,35 @@ window.Panels={
     // 拍の瞬間に少しだけ荒れる
     P.g=Math.max(P.g*.8, F.ph<.04?1:0); const gl=(S,k)=>glitch(S,(P.g>.5&&Math.random()<k)?P.g:(Math.random()<.015?.4:0));
     // --- 左上：動脈圧／右：心電図（スイープ。形と質感はポスターに合わせる）
-    { const o=P.abp, h=sweepUpdate(o,t,x=>abpAt(B,x)); traceDraw(o,t,h,{gap:Math.round(o.S.nx*.05),taper:Math.round(o.S.nx*.07)}); gl(o.S,.4); present(o.S,ctx,sc,{alpha:.62,solid:.05,gain:1.1,bloom:.22,noise:.2}); }
-    { const o=P.ecg, h=sweepUpdate(o,t,x=>ecgAt(B,x)); traceDraw(o,t,h,{gap:Math.round(o.S.nx*.06),taper:Math.round(o.S.nx*.08)}); gl(o.S,.4); present(o.S,ctx,sc,{alpha:.72,solid:.05,gain:1.1,bloom:.22,noise:.2}); }
+    const ln=F.link&&LN.img; if(ln) lnDraw(ctx,sc,F);
+    if(!ln){ const o=P.abp, h=sweepUpdate(o,t,F.link?F.link.abp:(x=>abpAt(B,x))); traceDraw(o,t,h,{gap:Math.round(o.S.nx*.05),taper:Math.round(o.S.nx*.07)}); gl(o.S,.4); present(o.S,ctx,sc,{alpha:.62,solid:.05,gain:1.1,bloom:.22,noise:.2}); }
+    if(!ln){ const o=P.ecg, h=sweepUpdate(o,t,F.link?(x=>ecgAt(B,x)*F.link.ecgGain(x)):(x=>ecgAt(B,x))); traceDraw(o,t,h,{gap:Math.round(o.S.nx*.06),taper:Math.round(o.S.nx*.08)}); gl(o.S,.4); present(o.S,ctx,sc,{alpha:.72,solid:.05,gain:1.1,bloom:.22,noise:.2}); }
     // --- 左下：心音（拍でトリガーするオシロ）。マイクのときは実際の音
-    { const o=P.pcg; o.cfg.sec=F.S2*F.period/.483; const pre=.087*o.cfg.sec; let trig=-1e9;
+    if(!ln){ const o=F.link?P.pcgL:P.pcg; o.cfg.sec=F.S2*F.period/.483; const pre=.087*o.cfg.sec; let trig=-1e9;
       for(const b of B){ if(b.t-pre<=t) trig=b.t-pre; }
-      if(trig>-1e8){ const fn=F.mode==='mic'&&MIC.on? (x=>micAt(x)*.9) : (x=>pcgAt(B,x,F.S2)+NOISE[(Math.floor(x*1000))&65535]*.035);
-        const h=scopeUpdate(o,t,trig,fn); traceDraw(o,t,h,{scope:true,spot:0,taper:Math.round(o.S.nx*.12),endFade:true}); gl(o.S,.6); present(o.S,ctx,sc,{alpha:.72,solid:.14,bloom:.2}); } }
+      if(trig>-1e8){ const fn=F.link?F.link.wave:F.mode==='mic'&&MIC.on? (x=>micAt(x)*.9) : (x=>pcgAt(B,x,F.S2)+NOISE[(Math.floor(x*1000))&65535]*.035);
+        const h=scopeUpdate(o,t,trig,fn); traceDraw(o,t,h,{scope:true,clean:!!F.link,spot:0,taper:Math.round(o.S.nx*(F.link?.05:.12)),endFade:true}); gl(o.S,F.link?.3:.6); present(o.S,ctx,sc,F.link?{alpha:.72,solid:.05,gain:1.1,bloom:.22,noise:.2}:{alpha:.72,solid:.14,bloom:.2}); } }
     // --- 右上：トラッカー（再生行を真ん中に固定し、1行ずつ送る）
     { const S=P.trk.S; S.buf.fill(0); const pitch=9, CR=13, rp=F.beatN*4+Math.floor(F.ph*4)+CR, fr=(F.ph*4)%1, top=0;   // 最初は印刷と同じ00〜1Bの並び
-      for(let i=-CR;i<=27-CR;i++){ const pr=rp+i; if(pr<0) continue; const y=top+(CR+i)*pitch, r=pr%4, s=rowText(pr);
-        let base=i===0?1.15:((i<0?.42:.5)*(1-Math.min(.55,Math.abs(i)/22)));
+      for(let i=-CR;i<=27-CR;i++){ const pr=rp+i; if(pr<0) continue; const y=top+(CR+i)*pitch, r=pr%4, s=F.link&&!F.link.idle?F.link.row(pr-CR):rowText(pr);
+        let base=i===0&&!(F.link&&F.link.idle)?1.15:((i<0?.42:.5)*(1-Math.min(.55,Math.abs(i)/22)));
         text(S,3,y,s,base,(ci,ch)=>{ let v=base; if(ci<2) v=base+(r===0?.22:0)-(i===0?0:.06);
-          if(i===0&&ci>=3&&ci<6&&r<2) v+=.55*(1-fr);                // 鳴った音符が一瞬強く光る
+          if(F.link){ if(!F.link.idle) v+=F.link.lit(pr-CR,ci); } else if(i===0&&ci>=3&&ci<6&&r<2) v+=.55*(1-fr);                // 鳴った音符が一瞬強く光る
           return v; }); }
-      const yb=top+CR*pitch-1; for(let y=yb;y<yb+pitch;y++) for(let x=0;x<S.nx;x++) add(S,x,y,.17);   // 再生行のバー（文字とぴったり重なる）
+      const yb=top+CR*pitch-1; if(!(F.link&&F.link.idle)) for(let y=yb;y<yb+pitch;y++) for(let x=0;x<S.nx;x++) add(S,x,y,.17);   // 再生行のバー（文字とぴったり重なる）
       gl(S,.35); for(let y=yb-1;y<yb+pitch+1;y++) if(y>=0&&y<S.ny) S.shift[y]=0;   // 再生行は絶対にずらさない
       present(S,ctx,sc,{alpha:.64,bloom:.18,solid:.26}); }
     // --- 右下：レベルメーター／左下：スペクトル（PSDの画像を細かいドットで）
     { const o=P.met, n=o.an.cols.length;
       for(let k=0;k<n;k++){ let v=.2+.8*F.env*(.7+.3*Math.sin(k*2.3+F.beatN*1.1));
         if(F.spec){ const b=Math.floor(2+k*3); v=Math.max(v*.6,F.spec[b]/255*1.05); }
-        o.lv[k]+= v>o.lv[k]? (v-o.lv[k])*.7 : (v-o.lv[k])*.12; o.pk[k]=Math.max(o.pk[k]-.006,o.lv[k]); }
-      texDraw(o,k=>Math.min(1,.1+o.lv[k]*.9),k=>Math.min(1,.1+o.pk[k]*.9)); gl(o.S,.3); present(o.S,ctx,sc,{alpha:.46,solid:.2,bloom:.16,noise:.22}); }
+        if(F.link) o.lv[k]=F.link.met(k); else o.lv[k]+= v>o.lv[k]? (v-o.lv[k])*.7 : (v-o.lv[k])*.12; o.pk[k]=Math.max(o.pk[k]-.006,o.lv[k]); }
+      texDraw(o,k=>F.link?Math.min(1,o.lv[k]):Math.min(1,.1+o.lv[k]*.9),k=>F.link?Math.min(1,o.pk[k]):Math.min(1,.1+o.pk[k]*.9)); gl(o.S,.3); present(o.S,ctx,sc,{alpha:.46,solid:.2,bloom:.16,noise:.22}); }
     { const o=P.spc, n=o.an.cols.length;
       for(let k=0;k<n;k++){ let v=.25+.75*F.env*Math.exp(-k/n*1.1)*(.75+.25*Math.sin(k*1.7+F.beatN));
         if(F.spec){ const b=Math.floor(1+Math.pow(k/n,1.6)*60); v=Math.max(v*.7,F.spec[b]/255*1.1); }
-        o.lv[k]+= v>o.lv[k]? (v-o.lv[k])*.6 : (v-o.lv[k])*.08; o.pk[k]=Math.max(o.pk[k]-.005,o.lv[k]); }
-      texDraw(o,k=>Math.min(1,.12+o.lv[k]*.88),k=>Math.min(1,.12+o.pk[k]*.88)); gl(o.S,.3); present(o.S,ctx,sc,{alpha:.64,solid:.2,bloom:.16,noise:.22}); }
+        if(F.link) o.lv[k]=F.link.spc(k); else o.lv[k]+= v>o.lv[k]? (v-o.lv[k])*.6 : (v-o.lv[k])*.08; o.pk[k]=Math.max(o.pk[k]-.005,o.lv[k]); }
+      texDraw(o,k=>F.link?Math.min(1,o.lv[k]):Math.min(1,.12+o.lv[k]*.88),k=>F.link?Math.min(1,o.pk[k]):Math.min(1,.12+o.pk[k]*.88)); gl(o.S,.3); present(o.S,ctx,sc,{alpha:.64,solid:.2,bloom:.16,noise:.22}); }
   }
 };
 })();
